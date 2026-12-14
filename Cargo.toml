@@ -1,0 +1,48 @@
+[package]
+name = "model-preview"
+version = "1.3.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+repository = "https://github.com/Nyderlandai/model-quicklook"
+
+[workspace]
+members = ["thumbnail"]
+default-members = ["."]
+resolver = "3"
+
+[features]
+default = ["native"]
+native = ["dep:eframe", "dep:rfd", "dep:wgpu", "dep:windows"]
+
+[[bin]]
+name = "model-preview"
+path = "src/main.rs"
+required-features = ["native"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+basisu = "0.1"
+bytemuck = { version = "1", features = ["derive"] }
+draco-gltf = { version = "0.11", default-features = false, features = ["write", "draco-decode", "legacy-bitstream-decode"] }
+earcutr = "0.5"
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "wgpu"], optional = true }
+glam = { version = "0.31", features = ["bytemuck"] }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extensions", "KHR_texture_transform", "KHR_materials_unlit"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tga", "bmp", "dds", "tiff"] }
+percent-encoding = "2"
+rfd = { version = "0.17", default-features = false, optional = true }
+serde_json = "1"
+tobj = { version = "4.0.5", default-features = false }
+ufbx = "0.11"
+wgpu = { version = "27.0.1", default-features = false, features = ["std", "dx12", "vulkan", "wgsl"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Foundation", "UI_ViewManagement", "Win32_System_WinRT"], optional = true }
+
+[build-dependencies]
+embed-resource = "3.0"
+
+[profile.release]
+strip = true
