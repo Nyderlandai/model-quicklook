@@ -14,14 +14,13 @@ pub struct Triangle {
 }
 
 pub fn load(bytes: &[u8]) -> Result<Vec<Triangle>> {
-    if bytes.starts_with(b"glTF") {
-        return glb(bytes);
+    if let Some(model) = import::load_thumbnail_mesh(bytes) {
+        return from_model(model?);
     }
     fbx_or_obj(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes))
 }
 
-fn glb(bytes: &[u8]) -> Result<Vec<Triangle>> {
-    let model = import::load_thumbnail_glb(bytes)?;
+fn from_model(model: model_preview::model::Model) -> Result<Vec<Triangle>> {
     let mut pose = Pose::default();
     model.sample(None, 0.0, &mut pose);
     let mut triangles = Vec::with_capacity(model.triangle_count());

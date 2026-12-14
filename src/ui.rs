@@ -1,5 +1,7 @@
 mod loader;
 mod palette;
+#[cfg(windows)]
+mod settings;
 mod style;
 mod textures;
 
@@ -56,6 +58,8 @@ pub struct App {
     device: egui_wgpu::RenderState,
     upload: Upload,
     loader: Loader,
+    #[cfg(windows)]
+    settings: settings::SettingsPanel,
     serial: u64,
     active: Option<Active>,
     pose: Pose,
@@ -104,6 +108,12 @@ impl App {
         let (renderer, upload) = Renderer::new(&device);
         device.renderer.write().callback_resources.insert(renderer);
         let loader = Loader::start(upload.clone(), cc.egui_ctx.clone())?;
+        #[cfg(windows)]
+        let settings = settings::SettingsPanel::new(
+            &loader.cache,
+            capture.is_some()
+                && std::env::var("MODEL_PREVIEW_CAPTURE_PANEL").as_deref() == Ok("settings"),
+        );
         let capture_mode = if capture.is_some()
             && std::env::var("MODEL_PREVIEW_CAPTURE_MODE").as_deref() == Ok("overlay")
         {
@@ -127,6 +137,8 @@ impl App {
             device,
             upload,
             loader,
+            #[cfg(windows)]
+            settings,
             serial: 0,
             active: None,
             pose: Pose::default(),
@@ -163,7 +175,10 @@ impl App {
 
     fn open(&mut self, paths: Vec<PathBuf>) {
         let Some(path) = paths.iter().find(|path| import::is_model(path)).cloned() else {
-            self.notice = Some((true, "请选择 GLB、FBX 或 OBJ 文件。".into()));
+            self.notice = Some((
+                true,
+                format!("请选择模型文件，支持 {}", import::FORMAT_LIST),
+            ));
             return;
         };
         self.serial = self.serial.wrapping_add(1);
@@ -188,7 +203,9 @@ impl App {
             .chain(["mtl", "bin"])
             .chain(IMAGE_EXTENSIONS.iter().copied())
             .collect::<Vec<_>>();
-        let dialog = rfd::FileDialog::new().add_filter("GLB、FBX、OBJ 与附属文件", &extensions);
+        let dialog = rfd::FileDialog::new()
+            .add_filter("三维模型与附属文件", &extensions)
+            .add_filter(import::FORMAT_LIST, import::MODEL_EXTENSIONS);
         if let Some(files) = dialog.pick_files() {
             self.open(files);
         }
@@ -210,12 +227,13 @@ impl App {
             let name = file_name(&request.path);
             match result {
                 Ok(opened) => {
-                    let format = request
-                        .path
-                        .extension()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_uppercase();
+                    let format = format_label(
+                        &request
+                            .path
+                            .extension()
+                            .unwrap_or_default()
+                            .to_string_lossy(),
+                    );
                     self.notice = opened.model.warnings.first().map(|first| {
                         let more = opened.model.warnings.len() - 1;
                         (
@@ -309,6 +327,16 @@ impl App {
     }
 
     fn keyboard(&mut self, ctx: &Context) {
+        #[cfg(windows)]
+        {
+            if self.settings.open {
+                return;
+            }
+            if ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::Comma)) {
+                self.settings.open(&self.loader.cache);
+                return;
+            }
+        }
         if ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::O)) {
             self.dialog();
         }
@@ -341,29 +369,54 @@ impl App {
 
     fn toolbar(&mut self, ctx: &Context) {
         TopBottomPanel::top("header")
-            .exact_height(53.0)
+            .exact_height(58.0)
             .frame(style::panel(&self.palette, 14, 0))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let middley = rect.center().y;
-                glyph(
+                style::logo(
                     ui.painter(),
                     Pos2::new(rect.left() + 13.0, middley),
-                    13.0,
-                    Icon::Cube,
-                    self.palette.accent,
+                    14.0,
+                    &self.palette,
                 );
                 ui.painter().text(
-                    Pos2::new(rect.left() + 34.0, middley),
+                    Pos2::new(rect.left() + 38.0, middley),
                     Align2::LEFT_CENTER,
                     "模型快览",
                     FontId::proportional(17.0),
                     self.palette.text,
                 );
 
+                #[cfg(windows)]
+                let right = {
+                    let gear = Rect::from_min_size(
+                        pos2(rect.right() - 36.0, middley - 18.0),
+                        Vec2::splat(36.0),
+                    );
+                    if self
+                        .palette
+                        .button_at(
+                            ui,
+                            "settings",
+                            gear,
+                            Some(Icon::Settings),
+                            "",
+                            self.settings.open,
+                            true,
+                        )
+                        .on_hover_text("设置（Ctrl+,）")
+                        .clicked()
+                    {
+                        self.settings.open(&self.loader.cache);
+                    }
+                    gear.left() - 9.0
+                };
+                #[cfg(not(windows))]
+                let right = rect.right();
                 let open = Rect::from_min_size(
-                    Pos2::new(rect.right() - 137.0, middley - 16.0),
-                    vec2(137.0, 32.0),
+                    Pos2::new(right - 118.0, middley - 18.0),
+                    vec2(118.0, 36.0),
                 );
                 if self
                     .palette
@@ -378,8 +431,8 @@ impl App {
                     let missing = active.model.missing_textures.len();
                     if missing > 0 {
                         let repair = Rect::from_min_size(
-                            Pos2::new(available_right - 132.0, middley - 16.0),
-                            vec2(132.0, 32.0),
+                            Pos2::new(available_right - 132.0, middley - 18.0),
+                            vec2(132.0, 36.0),
                         );
                         if self
                             .palette
@@ -408,7 +461,7 @@ impl App {
                         .size()
                         .x;
                     let available_left = rect.left() + 134.0;
-                    let width = (name_width + 37.0)
+                    let width = (name_width + 62.0)
                         .min((available_right - available_left).clamp(0.0, 460.0));
                     let mut center = rect.center();
                     center.x = center
@@ -416,46 +469,90 @@ impl App {
                         .max(available_left + width / 2.0)
                         .min(available_right - width / 2.0);
                     let file_rect = Rect::from_center_size(center, vec2(width, 32.0));
+                    let badge = Rect::from_center_size(
+                        file_rect.left_center() + vec2(23.0, 0.0),
+                        vec2(46.0, 24.0),
+                    );
+                    ui.painter().rect_filled(badge, 6, self.palette.active);
+                    ui.painter().text(
+                        badge.center(),
+                        Align2::CENTER_CENTER,
+                        &active.format,
+                        FontId::proportional(13.0),
+                        self.palette.accent,
+                    );
+                    let name = Rect::from_min_max(file_rect.min + vec2(55.0, 0.0), file_rect.max);
                     ui.scope_builder(
                         UiBuilder::new()
-                            .max_rect(file_rect)
+                            .max_rect(name)
                             .layout(Layout::left_to_right(Align::Center)),
                         |ui| {
-                            ui.allocate_ui_with_layout(
-                                vec2(width, 29.0),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    ui.with_layout(
-                                        Layout::left_to_right(Align::Center)
-                                            .with_main_align(Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                RichText::new(&active.format)
-                                                    .color(self.palette.accent)
-                                                    .background_color(self.palette.active)
-                                                    .size(12.0)
-                                                    .strong(),
-                                            );
-                                            ui.add(
-                                                Label::new(
-                                                    RichText::new(&active.name)
-                                                        .color(self.palette.text)
-                                                        .size(14.0),
-                                                )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(&active.name);
-                                        },
-                                    );
-                                },
-                            );
+                            ui.add(
+                                Label::new(
+                                    RichText::new(&active.name)
+                                        .color(self.palette.text)
+                                        .size(14.0),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&active.name);
                         },
                     );
                 }
             });
     }
 
+    fn status(&self, ctx: &Context) {
+        TopBottomPanel::bottom("status")
+            .exact_height(33.0)
+            .frame(style::panel(&self.palette, 16, 0))
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                let text = if let Some(active) = &self.active {
+                    let sample = active.paint_time.load(Ordering::Relaxed);
+                    let timing = if sample > 0 && rect.width() >= 695.0 {
+                        format!("     首帧 {:.0} ms", sample as f64 / 1000.0)
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "{} 网格     {} 三角面     {} 贴图{timing}",
+                        style::grouped(active.model.meshes.len()),
+                        style::grouped(active.triangles),
+                        active.textures
+                    )
+                } else if self.loading {
+                    "正在载入模型…".to_owned()
+                } else {
+                    "Ctrl+O   打开模型".to_owned()
+                };
+                let left = ui.painter().text(
+                    rect.left_center(),
+                    Align2::LEFT_CENTER,
+                    text,
+                    FontId::proportional(12.5),
+                    self.palette.dim,
+                );
+                if rect.right() - left.right() > 248.0 {
+                    ui.painter().text(
+                        rect.right_center(),
+                        Align2::RIGHT_CENTER,
+                        "左键旋转   ·   右键平移   ·   滚轮缩放",
+                        FontId::proportional(12.5),
+                        self.palette.dim,
+                    );
+                }
+            });
+    }
+
     fn animation_bar(&mut self, ctx: &Context) {
+        if self
+            .active
+            .as_ref()
+            .is_none_or(|a| a.model.clips.is_empty())
+        {
+            return;
+        }
         TopBottomPanel::bottom("animation")
             .exact_height(64.0)
             .frame(style::panel(&self.palette, 14, 0))
@@ -613,13 +710,13 @@ impl App {
 
     fn tools(&mut self, ctx: &Context) {
         SidePanel::left("tools")
-            .exact_width(67.0)
+            .exact_width(76.0)
             .resizable(false)
-            .frame(style::panel(&self.palette, 6, 9))
+            .frame(style::panel(&self.palette, 8, 9))
             .show(ctx, |ui| {
                 let tool_height =
                     ((ui.available_height() - 18.0 - 8.0 * ui.spacing().item_spacing.y) / 6.0)
-                        .clamp(37.0, 49.0);
+                        .clamp(35.0, 58.0);
                 ui.spacing_mut().interact_size.y = tool_height;
                 for (mode, icon, label, hotkey) in [
                     (
@@ -743,32 +840,8 @@ impl App {
                     self.dialog();
                 }
 
-                if let Some(active) = &self.active {
-                    let sample = active.paint_time.load(Ordering::Relaxed);
-                    let timing = if sample == 0 {
-                        String::new()
-                    } else {
-                        format!("    首帧 {:.0} ms", sample as f64 / 1000.0)
-                    };
-                    self.palette.footer_text(
-                        ui.painter(),
-                        rect.left_bottom() + vec2(14.0, -11.0),
-                        Align2::LEFT_BOTTOM,
-                        &format!(
-                            "{} 网格    {} 三角面{timing}",
-                            active.model.meshes.len(),
-                            style::grouped(active.triangles)
-                        ),
-                    );
-                }
-                self.palette.footer_text(
-                    ui.painter(),
-                    rect.right_bottom() + vec2(-14.0, -11.0),
-                    Align2::RIGHT_BOTTOM,
-                    "左键旋转 · 右键平移 · 滚轮缩放",
-                );
                 if let Some((error, message)) = &self.notice {
-                    let pos = rect.left_bottom() + vec2(14.0, -42.0);
+                    let pos = rect.left_bottom() + vec2(18.0, -17.0);
                     self.palette
                         .notice(ui.painter(), pos, message, *error, rect.width() - 30.0);
                 }
@@ -782,22 +855,27 @@ impl App {
         let Some(path) = &self.capture else {
             return;
         };
-        let Some(active) = &self.active else {
-            if self.notice.as_ref().is_some_and(|(error, _)| *error) && !self.loading {
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            }
-            return;
-        };
-        let sample = active.paint_time.load(Ordering::Relaxed);
-        if sample == 0 {
+        if self.loading || self.image_busy.is_some() {
             return;
         }
+        if self.active.is_none() && self.notice.as_ref().is_some_and(|(error, _)| *error) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        let sample = self
+            .active
+            .as_ref()
+            .map(|active| active.paint_time.load(Ordering::Relaxed));
         ctx.request_repaint_after(Duration::from_millis(16));
-        if self.image_busy.is_some() {
+        if sample == Some(0) || ctx.cumulative_frame_nr() < 2 {
             return;
         }
         if let Some(replacement) = self.capture_relinks.pop_front() {
-            if let Some(image) = active.model.missing_textures.first() {
+            if let Some(image) = self
+                .active
+                .as_ref()
+                .and_then(|a| a.model.missing_textures.first())
+            {
                 self.relink_image(image.image, replacement);
             } else {
                 let _ = std::fs::write(path.with_extension("error.txt"), "没有缺失贴图可供测试");
@@ -834,7 +912,7 @@ impl App {
                 image::ColorType::Rgba8,
             ) {
                 let _ = std::fs::write(path.with_extension("error.txt"), error.to_string());
-            } else {
+            } else if let (Some(active), Some(sample)) = (&self.active, sample) {
                 let adapter = self.device.adapter.get_info();
                 let diagnostics = serde_json::json!({
                     "name": active.name,
@@ -885,14 +963,32 @@ impl eframe::App for App {
             self.playback.advance(delta, self.duration());
         }
         self.toolbar(ctx);
+        if ctx.content_rect().height() >= 465.0
+            || self
+                .active
+                .as_ref()
+                .is_none_or(|a| a.model.clips.is_empty())
+        {
+            self.status(ctx);
+        }
         self.animation_bar(ctx);
         self.tools(ctx);
         self.viewport(ctx);
         self.texture_window(ctx);
+        #[cfg(windows)]
+        self.settings.show(ctx, &self.palette, &self.loader.cache);
         self.screenshot(ctx);
         if self.playback.playing {
             ctx.request_repaint();
         }
+    }
+}
+
+fn format_label(extension: &str) -> String {
+    if extension.eq_ignore_ascii_case("gltf") {
+        "glTF".into()
+    } else {
+        extension.to_ascii_uppercase()
     }
 }
 

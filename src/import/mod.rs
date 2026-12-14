@@ -1,6 +1,9 @@
+mod cache;
 mod fbx;
 mod glb;
 mod obj;
+mod ply;
+mod stl;
 
 use std::{
     borrow::Cow,
@@ -14,8 +17,11 @@ use basisu::{DecodeFlags, TargetFormat, Transcoder};
 use percent_encoding::percent_decode_str;
 
 use crate::model::{MissingTexture, Model, Texture};
+pub use cache::TextureCache;
 
-pub const MODEL_EXTENSIONS: &[&str] = &["glb", "fbx", "obj"];
+pub const MODEL_EXTENSIONS: &[&str] = &["glb", "gltf", "fbx", "obj", "stl", "ply"];
+pub const FORMAT_LIST: &str = "GLB · glTF · FBX · OBJ · STL · PLY";
+const UNCOLORED_MESH: [f32; 4] = [0.36, 0.48, 0.63, 1.0];
 
 pub fn is_model(path: &Path) -> bool {
     extension(path).is_some_and(|ext| {
@@ -30,20 +36,27 @@ fn extension(path: &Path) -> Option<&str> {
 }
 
 pub fn load(path: &Path, companions: &[PathBuf]) -> Result<Model> {
+    load_with_cache(path, companions, &TextureCache::default())
+}
+
+pub fn load_with_cache(path: &Path, companions: &[PathBuf], cache: &TextureCache) -> Result<Model> {
     let file = fs::read(path).context("无法读取模型文件")?;
     let resources = Resources {
         folder: path.parent().unwrap_or(Path::new(".")),
         companions,
+        cache,
     };
     let mut result = match extension(path)
         .unwrap_or_default()
         .to_ascii_lowercase()
         .as_str()
     {
-        "glb" => glb::load(&file, Some(&resources))?,
+        "glb" | "gltf" => glb::load(&file, Some(&resources))?,
         "fbx" => fbx::load(&file, &resources)?,
         "obj" => obj::load(&file, &resources)?,
-        _ => bail!("请选择 GLB、FBX 或 OBJ 文件"),
+        "stl" => stl::load(&file, false)?,
+        "ply" => ply::load(&file, false)?,
+        _ => bail!("支持的模型格式为 {FORMAT_LIST}"),
     };
     result.finish()?;
     if !result.missing_textures.is_empty() {
@@ -65,6 +78,51 @@ pub fn load_thumbnail_glb(bytes: &[u8]) -> Result<Model> {
     Ok(model)
 }
 
+/// Shell streams do not always carry a filename. Check the binary layout before
+/// testing text signatures, since the first 80 bytes of an STL are arbitrary.
+pub fn load_thumbnail_mesh(bytes: &[u8]) -> Option<Result<Model>> {
+    let text = bytes
+        .strip_prefix(b"\xEF\xBB\xBF")
+        .unwrap_or(bytes)
+        .trim_ascii_start();
+    let result = if stl::binary_count(bytes).is_some() || text.starts_with(b"solid") {
+        stl::load(bytes, true)
+    } else if text.starts_with(b"ply\n") || text.starts_with(b"ply\r") {
+        ply::load(bytes, true)
+    } else if bytes.starts_with(b"glTF") || text.starts_with(b"{") {
+        return Some(load_thumbnail_glb(bytes));
+    } else {
+        return None;
+    };
+    Some(result.and_then(|mut model| {
+        model.finish()?;
+        Ok(model)
+    }))
+}
+
+fn static_mesh(vertices: Vec<crate::model::Vertex>, indices: Vec<u32>) -> Result<Model> {
+    use crate::model::{Material, Mesh, Node};
+    use glam::{Mat4, Vec3};
+    ensure!(!indices.is_empty(), "模型中没有可预览的三角网格");
+    let mut model = Model::new();
+    model.nodes.push(Node::new(None, Mat4::IDENTITY));
+    model.materials.push(Material {
+        double_sided: true,
+        color: [1.0; 4],
+        ..Default::default()
+    });
+    model.meshes.push(Mesh {
+        vertices,
+        indices,
+        node: 0,
+        geometry_to_node: Mat4::IDENTITY,
+        joints: Vec::new(),
+        material: 0,
+        center: Vec3::ZERO,
+    });
+    Ok(model)
+}
+
 pub fn load_texture(path: &Path) -> Result<Texture> {
     let data = fs::read(path).context("无法读取所选贴图")?;
     decode_texture(&data, &path.to_string_lossy()).context("无法解码所选贴图")
@@ -73,6 +131,7 @@ pub fn load_texture(path: &Path) -> Result<Texture> {
 pub(super) struct Resources<'a> {
     folder: &'a Path,
     companions: &'a [PathBuf],
+    cache: &'a TextureCache,
 }
 
 impl Resources<'_> {
@@ -165,9 +224,14 @@ fn decode_texture(data: &[u8], name: &str) -> Result<Texture> {
     })
 }
 
-fn add_image(model: &mut Model, name: &str, data: Result<Cow<'_, [u8]>>) -> usize {
+fn add_image(
+    model: &mut Model,
+    name: &str,
+    data: Result<Cow<'_, [u8]>>,
+    cache: &TextureCache,
+) -> usize {
     let image = model.textures.len();
-    let texture = match data.and_then(|bytes| decode_texture(&bytes, name)) {
+    let texture = match data.and_then(|bytes| cache.load(&bytes, name)) {
         Ok(texture) => Some(texture),
         Err(error) => {
             model.missing_textures.push(MissingTexture {

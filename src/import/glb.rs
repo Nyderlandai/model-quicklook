@@ -22,8 +22,13 @@ const MESHOPT_KHR: &str = "KHR_meshopt_compression";
 const THUMBNAIL_BUFFER_BYTES: usize = 64 * 1024 * 1024;
 
 pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
-    let original = gltf::binary::Glb::from_slice(bytes).context("GLB 文件头无效")?;
-    let raw: Value = serde_json::from_slice(&original.json).context("GLB 场景描述无效")?;
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let (json, binary) = unpack(bytes)?;
+    let raw: Value = serde_json::from_slice(&json).context("glTF 场景描述无效")?;
+    ensure!(
+        raw["asset"]["version"].as_str() == Some("2.0"),
+        "需要 glTF 2.0 模型"
+    );
     if resources.is_none() {
         check_thumbnail_limits(&raw)?;
     }
@@ -34,8 +39,16 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
         .filter_map(Value::as_str)
         .collect();
     let decoded;
-    let (data, raw) = if extensions.contains(&DRACO) {
+    let (json, binary, raw) = if extensions.contains(&DRACO) {
+        let resolver = |uri: &str| {
+            resources
+                .and_then(|r| r.read_uri(uri).ok())
+                .ok_or_else(|| draco_gltf::GltfError::ExternalResourceDenied(uri.to_owned()))
+        };
         let mut options = draco_gltf::ImportOptions::default();
+        if resources.is_some() {
+            options.resolver = Some(&resolver);
+        }
         if resources.is_none() {
             check_draco_thumbnail_limits(&raw)?;
             options.limits.max_resource_bytes = Some(THUMBNAIL_BUFFER_BYTES);
@@ -55,22 +68,39 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
         if resources.is_none() {
             check_thumbnail_limits(&json)?;
         }
-        (new, json)
+        (new.json, new.bin, json)
     } else {
-        (original, raw)
+        (json, binary, raw)
     };
-    let document = gltf::Gltf::from_slice_without_validation(&data.json)?.document;
+    let document = gltf::Gltf::from_slice_without_validation(&json)?.document;
     let mut buffers = document
         .buffers()
         .map(|buffer| -> Result<Cow<'_, [u8]>> {
             let bytes = match buffer.source() {
-                gltf::buffer::Source::Bin => data
-                    .bin
+                gltf::buffer::Source::Bin => binary
                     .as_deref()
                     .map(Cow::Borrowed)
-                    .context("GLB 缺少二进制缓冲区")?,
+                    .context("模型缺少二进制缓冲区")?,
+                gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => {
+                    Cow::Owned(draco_gltf::resolve_resource_uri(
+                        uri,
+                        None,
+                        resources.is_none().then_some(THUMBNAIL_BUFFER_BYTES),
+                    )?)
+                }
                 gltf::buffer::Source::Uri(uri) => {
-                    Cow::Owned(resources.context("缩略图需要内嵌网格数据")?.read_uri(uri)?)
+                    let resources = resources.context("缩略图需要内嵌网格数据")?;
+                    Cow::Owned(resources.read_uri(uri).with_context(|| {
+                        let decoded = percent_encoding::percent_decode_str(uri).decode_utf8_lossy();
+                        let name = decoded
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(120)
+                            .collect::<String>();
+                        format!("无法读取 glTF 数据文件「{name}」，请将它和模型一起打开")
+                    })?)
                 }
             };
             Ok(bytes)
@@ -128,6 +158,15 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
                 .copy_from_slice(&out);
         }
     }
+    // Meshopt can populate a buffer without its own URI. Report the original
+    // read error only after that step, leaving image-only failures relinkable.
+    if buffers.iter().any(Result::is_err) {
+        for view in document.accessors().filter_map(|accessor| accessor.view()) {
+            if let Some(Err(error)) = buffers.get(view.buffer().index()) {
+                bail!("{error:#}");
+            }
+        }
+    }
     let get_buffer =
         |buffer: gltf::Buffer<'_>| buffers.get(buffer.index())?.as_ref().ok().map(Cow::as_ref);
 
@@ -143,20 +182,20 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
                 let bytes = get_buffer(view.buffer())
                     .and_then(|data| data.get(start..start.saturating_add(view.length())));
                 (
-                    image.name().unwrap_or("GLB 内嵌图片"),
+                    image.name().unwrap_or("内嵌图片"),
                     bytes.map(Cow::Borrowed).context("图片缓冲区无效"),
                 )
             }
             gltf::image::Source::Uri { uri, mime_type: _ } => (
                 if uri.starts_with("data:") {
-                    image.name().unwrap_or("GLB 内嵌图片")
+                    image.name().unwrap_or("内嵌图片")
                 } else {
                     uri
                 },
                 resources.read_uri(uri).map(Cow::Owned),
             ),
         };
-        images.push(add_image(&mut model, name, data));
+        images.push(add_image(&mut model, name, data, resources.cache));
     }
     let texture_ref = |texture: gltf::Texture<'_>, uv| {
         let data = &raw["textures"][texture.index()];
@@ -240,7 +279,7 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
     let scene = document
         .default_scene()
         .or_else(|| document.scenes().next())
-        .context("GLB 中没有场景")?;
+        .context("glTF 中没有场景")?;
     let mut stack: Vec<_> = scene.nodes().collect();
     let mut seen = vec![false; model.nodes.len()];
     let mut thumbnail_vertices = 0;
@@ -341,7 +380,7 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
             let mut indices: Vec<_> = if primitive.indices().is_some() {
                 reader
                     .read_indices()
-                    .context("无法读取网格索引，检查 GLB 中引用的二进制文件是否齐全")?
+                    .context("无法读取网格索引，请检查模型引用的二进制文件是否齐全")?
                     .into_u32()
                     .collect()
             } else {
@@ -466,6 +505,16 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
         }
     }
     Ok(model)
+}
+
+type GltfParts<'a> = (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>);
+
+fn unpack(bytes: &[u8]) -> Result<GltfParts<'_>> {
+    if bytes.trim_ascii_start().starts_with(b"{") {
+        return Ok((Cow::Borrowed(bytes), None));
+    }
+    let data = gltf::binary::Glb::from_slice(bytes).context("GLB 文件头无效")?;
+    Ok((data.json, data.bin))
 }
 
 fn check_thumbnail_limits(raw: &Value) -> Result<()> {

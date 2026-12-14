@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="48" viewBox="0 0 184 48" role="img" aria-label="下载便携版">
+  <rect x=".5" y=".5" width="183" height="47" rx="10" fill="#14263f" stroke="#496686"/>
+  <g fill="none" stroke="#97d8ff" stroke-width="1.7" stroke-linejoin="round">
+    <path d="M25 14l9 5v10l-9 5-9-5V19l9-5Zm0 20V24l9-5m-9 5-9-5"/>
+  </g>
+  <text x="101" y="30" text-anchor="middle" font-size="16" font-weight="600" fill="white" font-family="system-ui, Microsoft YaHei, sans-serif">下载便携版</text>
+  <path d="M155 20l4 4-4 4" fill="none" stroke="#97d8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

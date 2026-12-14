@@ -200,7 +200,11 @@ fn convert_mesh(source: tobj::Mesh, corners: &[Corner], fallback: usize) -> Resu
     }))
 }
 
-fn triangulate(face: &[u32], positions: &[Vec3], mut push: impl FnMut(usize)) -> Result<()> {
+pub(super) fn triangulate(
+    face: &[u32],
+    positions: &[Vec3],
+    mut push: impl FnMut(usize),
+) -> Result<()> {
     let point = |index: usize| positions[face[index] as usize].as_dvec3();
     let origin = point(0);
     let normal = (1..face.len() - 1)
@@ -237,7 +241,7 @@ fn triangulate(face: &[u32], positions: &[Vec3], mut push: impl FnMut(usize)) ->
             .flat_map(|i| project(i).to_array())
             .collect();
         let triangles = earcutr::earcut(&points, &[], 2)
-            .map_err(|error| anyhow::anyhow!("OBJ 多边形三角化失败：{error}"))?;
+            .map_err(|error| anyhow::anyhow!("多边形三角化失败：{error}"))?;
         for triangle in triangles.chunks_exact(3) {
             let (a, mut b, mut c) = (triangle[0], triangle[1], triangle[2]);
             if (project(b) - project(a)).perp_dot(project(c) - project(a)) * sign < 0.0 {

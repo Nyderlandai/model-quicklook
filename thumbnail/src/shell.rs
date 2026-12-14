@@ -230,3 +230,32 @@ extern "system" fn DllCanUnloadNow() -> HRESULT {
         S_FALSE
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::{Graphics::Gdi::DeleteObject, UI::Shell::SHCreateMemStream};
+
+    #[test]
+    fn windows_stream_handler_returns_a_real_stl_bitmap() -> Result<()> {
+        let stl = b"solid object\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n";
+        unsafe {
+            let stream = SHCreateMemStream(Some(stl)).unwrap();
+            let mut raw = null_mut();
+            DllGetClassObject(&CLSID, &IClassFactory::IID, &mut raw).ok()?;
+            let factory = IClassFactory::from_raw(raw);
+            let init: IInitializeWithStream = factory.CreateInstance(None)?;
+            init.Initialize(&stream, 0)?;
+            assert!(init.Initialize(&stream, 0).is_err());
+            let provider: IThumbnailProvider = init.cast()?;
+            let mut bitmap = HBITMAP::default();
+            let mut alpha = WTSAT_UNKNOWN;
+            provider.GetThumbnail(128, &mut bitmap, &mut alpha)?;
+            assert!(!bitmap.is_invalid());
+            assert!(DeleteObject(bitmap).as_bool());
+            assert_eq!(alpha, WTSAT_ARGB);
+        }
+        assert_eq!(DllCanUnloadNow(), S_OK);
+        Ok(())
+    }
+}

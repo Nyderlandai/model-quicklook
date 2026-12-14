@@ -47,6 +47,7 @@ pub(super) enum Report {
 }
 
 pub(super) struct Loader {
+    pub cache: Arc<import::TextureCache>,
     jobs: mpsc::Sender<Job>,
     reports: mpsc::Receiver<Report>,
     latest: Arc<AtomicU64>,
@@ -54,6 +55,8 @@ pub(super) struct Loader {
 
 impl Loader {
     pub fn start(upload: Upload, ctx: Context) -> Result<Self> {
+        let cache = Arc::new(import::TextureCache::default());
+        let worker_cache = Arc::clone(&cache);
         let (jobs, input) = mpsc::channel();
         let (output, reports) = mpsc::channel();
         let latest = Arc::new(AtomicU64::new(0));
@@ -69,7 +72,11 @@ impl Loader {
                             }
                             let result = guarded(|| {
                                 let start = Instant::now();
-                                let mut model = import::load(&request.path, &request.companions)?;
+                                let mut model = import::load_with_cache(
+                                    &request.path,
+                                    &request.companions,
+                                    &worker_cache,
+                                )?;
                                 let parse_ms = start.elapsed().as_millis();
                                 ensure!(
                                     request.id == next_id.load(Ordering::Relaxed),
@@ -95,7 +102,9 @@ impl Loader {
                         }
                         Job::Image(request) => {
                             let result = guarded(|| {
-                                let image = import::load_texture(&request.path)?;
+                                let bytes = std::fs::read(&request.path)?;
+                                let image =
+                                    worker_cache.load(&bytes, &request.path.to_string_lossy())?;
                                 upload.image(&image, request.mips)
                             });
                             Report::Image(request, result)
@@ -108,6 +117,7 @@ impl Loader {
                 }
             })?;
         Ok(Self {
+            cache,
             jobs,
             reports,
             latest,

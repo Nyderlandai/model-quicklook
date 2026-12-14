@@ -18,6 +18,24 @@ fn obj_renders_a_premultiplied_bitmap_and_clamps_the_requested_size() {
 }
 
 #[test]
+fn self_contained_gltf_stl_and_ply_render_from_bytes() {
+    let gltf = br#"{
+        "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AACAvwAAgL8AAAAAAACAPwAAgL8AAAAAAAAAAAAAgD8AAAAA"}],
+        "bufferViews":[{"buffer":0,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]
+    }"#;
+    let stl = b"solid model\nfacet normal 0 0 1\nouter loop\nvertex -1 -1 0\nvertex 1 -1 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid model\n";
+    let ply = b"ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n-1 -1 0\n1 -1 0\n0 1 0\n3 0 1 2\n";
+    for bytes in [gltf.as_slice(), stl, ply] {
+        let image = render(bytes, 128).unwrap();
+        assert!(image.bgra.chunks_exact(4).filter(|p| p[3] == 255).count() > 900);
+        assert!(render(&bytes[..bytes.len() / 2], 128).is_err());
+    }
+}
+
+#[test]
 fn invalid_files_and_oversize_streams_fail_cleanly() {
     assert!(render(b"glTF corrupt", 64).is_err());
     assert!(render(b"v 0 0 0\n", 64).is_err());

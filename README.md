@@ -1,32 +1,96 @@
-# 模型快览 · Rust
+<p align="center">
+  <img src="assets/model-quicklook.png" width="80" height="80" alt="模型快览图标">
+</p>
 
-模型快览是一个用 Rust、egui 和 wgpu 编写的 Windows 3D 模型查看器。把 GLB、FBX 或 OBJ 拖入窗口即可预览，也可同时选择模型和独立贴图。文件读取、解析和模型缓冲区准备在后台线程执行。
+<h1 align="center">模型快览 · Model Quicklook</h1>
 
-![OBJ 的材质叠加网格线预览](docs/obj-preview.png)
+<p align="center">
+  在 Windows 资源管理器里看缩略图，拖入模型检查材质、网格和动画。
+</p>
 
-OBJ 支持静态网格、MTL 基础颜色和透明度，以及漫反射、法线和自发光贴图。保持 OBJ、MTL 和贴图的相对路径即可自动读取，也可在窗口顶部补选缺失贴图。
+<p align="center">
+  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Setup-x64.exe"><img src="docs/download-setup.svg" width="184" height="48" alt="下载安装版"></a>
+  &nbsp;
+  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Portable-x64.exe"><img src="docs/download-portable.svg" width="184" height="48" alt="下载便携版"></a>
+</p>
 
-安装版为 GLB、FBX 和 OBJ 注册 Windows 资源管理器缩略图。选择「查看 → 大图标」或「超大图标」即可查看模型轮廓。缩略图显示静态几何和文件内的基础色，由 Windows 缓存。外部贴图、动画和精确材质请在模型快览的主窗口查看。资源管理器会对超过 24 MiB、超出网格预算或无法渲染的文件显示普通图标。
+<p align="center">
+  Windows 10 / 11 x64　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/tag/v1.4.0">v1.4.0 更新说明</a>　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/SHA256SUMS.txt">SHA-256 校验值</a>　·　<a href="LICENSE">MIT</a>
+</p>
 
-界面自动跟随 Windows「设置 → 个性化 → 颜色」中的应用亮色／暗色模式和强调色。系统切换后，打开的窗口会自动更新。
+![模型快览的暗色界面，正在显示带顶点色的 PLY 网格](docs/ply-preview.png)
 
-| 操作 | 控件或快捷键 |
+**日常使用选[安装版](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Setup-x64.exe)**，可以在资源管理器里预览模型并设置文件关联。**临时看模型选[便携版](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Portable-x64.exe)**，下载单个 EXE 就能运行。两版都支持下列六种格式。
+
+## 打开第一个模型
+
+1. **拖入文件。** 把模型拖到窗口，或按 <kbd>Ctrl</kbd> + <kbd>O</kbd> 打开。模型、贴图和附属文件可以一起选。遇到缺失贴图，点击顶部的「补选贴图」即可在当前预览中替换。
+2. **检查网格。** 按 <kbd>4</kbd> 把三角网格线叠到材质上。点击右上角视图方块切换方向，按 <kbd>Home</kbd> 回到透视视图。
+3. **查看动画。** 有动画时，底栏会自动显示片段选择器和时间轴。按空格播放或暂停，拖动时间轴定位，也可以变速、循环播放。
+
+| 材质叠加线框 | 文件关联、预览图和缓存 |
+| :---: | :---: |
+| [![亮色界面中带三角网格线的 OBJ 模型](docs/obj-preview.png)](docs/obj-preview.png) | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png"><img src="docs/settings-light.png" alt="设置窗口中的六种格式、预览图开关和贴图缓存用量"></picture> |
+
+界面的亮暗模式和强调色跟随 Windows。需要调整时，打开系统「设置 → 个性化 → 颜色」。
+
+## 在文件夹里挑模型
+
+<p align="center">
+  <img src="docs/thumb-obj.png" width="112" alt="带三角面的 OBJ 圆环缩略图">
+  &emsp;
+  <img src="docs/thumb-stl.png" width="112" alt="STL 三叶结缩略图">
+  &emsp;
+  <img src="docs/thumb-ply.png" width="112" alt="带顶点色的 PLY 三叶结缩略图">
+  <br>
+  <sub>缩略图组件实际输出，从左到右为 OBJ、STL、PLY</sub>
+</p>
+
+安装后点右上角齿轮，或按 <kbd>Ctrl</kbd> + <kbd>,</kbd> 打开设置。
+
+- **资源管理器预览图**　开启后，在文件夹里选择「大图标」或「超大图标」。模型改了但图片没变时，用「选择文件刷新」指定要更新的模型。关闭后，Windows 可能仍会显示已缓存的图片。
+- **文件关联**　勾选格式即可将模型快览加入「打开方式」。要用双击直接打开，点「默认应用」并在 Windows 中确认。若某个格式已默认使用模型快览，先更换默认应用再取消勾选。
+- **贴图缓存**　默认最多用 128 MiB 内存复用已解码的贴图。可关闭或选择 64、128、256、512 MiB。「清空缓存」不会影响当前模型，退出程序时缓存自动释放。
+
+<details>
+<summary>为什么有的文件仍显示普通图标？</summary>
+
+先确认已安装缩略图组件，并且资源管理器允许显示缩略图。模型快览会保留其他软件已有的缩略图处理器。
+
+缩略图只使用当前文件中的静态几何和基础色。对于依赖外部 `.bin` 的 glTF，请在主程序里打开。超过 24 MiB、超过 45 万个三角面或超出其他网格预算时，组件会跳过缩略图生成。这些限制仅用于资源管理器预览。
+
+</details>
+
+## 格式支持
+
+| 文件 | 可预览内容 | 打开提示 |
+| --- | --- | --- |
+| **GLB** | 网格、材质、骨骼和节点动画 | 支持 Draco、Meshopt 和 Basis Universal KTX2 |
+| **glTF 2.0** | 内嵌或外部网格、材质和动画 | 保留 `.bin` 和贴图的相对路径，或与模型一同选中 |
+| **FBX** | 静态网格、蒙皮、贴图和动画 | 在底栏切换动画片段 |
+| **OBJ** | 静态网格、MTL 颜色和透明度、漫反射、法线和自发光贴图 | 保留 OBJ、MTL 和贴图的目录结构 |
+| **STL** | 文本和二进制三角网格 | 按顶点顺序重算法线，跳过退化三角面 |
+| **PLY** | 顶点色、法线和多边形网格 | 支持文本及大端、小端二进制编码，暂不支持纯点云 |
+
+形态键目前显示基础网格。遇到无法打开的文件，可以[提交问题](https://github.com/Nyderlandai/model-quicklook/issues)，附上软件版本、模型格式和报错信息。
+
+## 常用操作
+
+| 操作 | 鼠标或快捷键 |
 | --- | --- |
-| 打开模型 | 顶部按钮或 `Ctrl+O` |
-| 补选缺失贴图 | 顶部「补选贴图」中逐张选择，变更应用于当前预览 |
 | 旋转、平移、缩放 | 左键拖动、右键拖动、滚轮 |
-| 切换正交视角 | 右上角方块或下拉菜单 |
-| 恢复透视 | 主页按钮或 `Home` |
-| 材质、实体、线框 | 左侧按钮或 `1`、`2`、`3` |
-| 材质叠加网格线 | 左侧「叠加」或 `4` |
-| 构图适配、网格 | 左侧按钮或 `F`、`G` |
-| 动画 | 底栏选择片段，空格播放或暂停，拖动时间轴定位 |
+| 材质、实体、线框、叠加 | <kbd>1</kbd>　<kbd>2</kbd>　<kbd>3</kbd>　<kbd>4</kbd> |
+| 让模型填满视口 | <kbd>F</kbd> |
+| 显示或隐藏地面网格 | <kbd>G</kbd> |
+| 切换正交方向、恢复透视 | 右上角视图方块或下拉菜单、<kbd>Home</kbd> |
+| 播放或暂停 | <kbd>Space</kbd> |
+| 打开或关闭设置 | <kbd>Ctrl</kbd> + <kbd>,</kbd>、<kbd>Esc</kbd> |
 
-已验证骨骼和节点动画、Draco 几何、Meshopt 缓冲区与 Basis Universal KTX2 贴图。形态键目前显示基础网格。界面下方的首帧用时从选择文件计到记录首帧绘制命令。
+## 从源码构建
 
-## 构建与测试
+模型快览使用 Rust、egui 和 wgpu。文件读取、解析及模型缓冲区准备在后台线程执行。状态栏的「首帧」从选择文件计时，到记录首帧绘制命令为止。
 
-需要 Rust 1.94、MSVC 与 Windows SDK。目标系统为 Windows 10 或 11 x64。
+在 Windows x64 上准备 Rust 1.94 或更高版本、MSVC 和 Windows SDK，在仓库根目录运行以下命令。
 
 ```powershell
 cargo build --release --locked
@@ -34,18 +98,31 @@ cargo test --workspace --release --locked
 .\target\release\model-preview.exe
 ```
 
-可设置 `MODEL_PREVIEW_SAMPLE_DIR` 为含 `CesiumMan.glb`、`Samba Dancing.fbx`、`LittlestTokyo.glb` 和 `coffeemat.glb` 的目录，运行真实样本回归。
+<details>
+<summary>真实模型测试、GPU 像素回归和安装包打包</summary>
 
-在有图形会话的 Windows 上，可用 Python 和 Pillow 运行视口像素回归。
+设置环境变量 `MODEL_PREVIEW_SAMPLE_DIR` 后再运行上面的测试命令，可额外验证目录中的 `CesiumMan.glb`、`Samba Dancing.fbx`、`LittlestTokyo.glb` 和 `coffeemat.glb`。
+
+在有图形会话的 Windows 上，安装 Python 和 Pillow 后可运行视口像素回归。
 
 ```powershell
 python tests/viewport.py target/release/model-preview.exe output/viewport-verify
 ```
 
-构建安装包时还需 NSIS 3。将 `makensis.exe` 加入 PATH 后执行 `pwsh -File installer/build.ps1`，也可以通过 `-NsisCompiler` 指定其完整路径。安装包生成在 `dist/`，为当前用户创建开始菜单快捷方式并注册资源管理器缩略图。可在 Windows「设置 → 应用」中卸载。
+打包需要 NSIS 3。将 `makensis.exe` 加入 PATH，或用 `-NsisCompiler` 指定完整路径。
 
-装好缩略图处理器后，可用 `python thumbnail/tests/explorer.py output/thumbs 模型1.glb 模型2.fbx 模型3.obj` 通过 Windows Shell 实际提取和检查缩略图。
+```powershell
+pwsh -File installer/build.ps1
+```
 
-## 许可证
+安装包保存在 `dist/`。安装后，用外形不同的模型验证 Windows Shell 缩略图。
 
-项目采用 [MIT 许可证](LICENSE)。第三方依赖由各自的许可证授权。
+```powershell
+python thumbnail/tests/explorer.py output/thumbs a.glb b.fbx c.obj d.stl e.ply embedded.gltf
+```
+
+</details>
+
+---
+
+本项目采用 [MIT 许可证](LICENSE)。第三方依赖遵循各自的许可证。

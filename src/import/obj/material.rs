@@ -39,7 +39,7 @@ pub(super) fn convert(
                 .context("找不到 OBJ 贴图")
                 .and_then(|path| fs::read(path).context("无法读取 OBJ 贴图"))
                 .map(Cow::Owned);
-            add_image(model, reference.name, bytes)
+            add_image(model, reference.name, bytes, resources.cache)
         });
         let mut map = Map::new(image, 0);
         map.scale = reference.scale;
@@ -98,6 +98,7 @@ fn resolve_texture(resources: &Resources<'_>, folder: &Path, name: &str) -> Opti
     let local = Resources {
         folder,
         companions: resources.companions,
+        cache: resources.cache,
     };
     let portable = name.replace('\\', "/");
     let path = Path::new(&portable);

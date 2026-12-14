@@ -284,7 +284,7 @@ pub struct Model {
     pub nodes: Vec<Node>,
     pub order: Vec<usize>,
     pub materials: Vec<Material>,
-    pub textures: Vec<Option<Texture>>,
+    pub textures: Vec<Option<std::sync::Arc<Texture>>>,
     pub missing_textures: Vec<MissingTexture>,
     pub clips: Vec<Clip>,
     pub bounds: Bounds,

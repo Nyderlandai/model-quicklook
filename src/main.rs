@@ -2,6 +2,8 @@
 
 mod appearance;
 mod render;
+#[cfg(windows)]
+mod shell;
 mod ui;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -9,6 +11,22 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 use eframe::{egui, egui_wgpu};
 
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    if let Some(install) = match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(|arg| arg.to_str())
+    {
+        Some("--install-shell") => Some(true),
+        Some("--uninstall-shell") => Some(false),
+        _ => None,
+    } {
+        if let Err(error) = shell::configure_installation(install) {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let mut capture = None;
     let mut start_at = 0.0;
     let mut paths = Vec::new();

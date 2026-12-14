@@ -92,6 +92,11 @@ def scene(path, panels, image=None, samplers=None, animated=False, joint_scale=N
         scene_data["nodes"].append({"translation": [0, 1.5, 0], "scale": [joint_scale, 1, 1]})
         scene_data["skins"] = [{"joints": [joint]}]
     scene_data["buffers"] = [{"byteLength": len(data)}]
+    if path.suffix == ".gltf":
+        path.with_suffix(".bin").write_bytes(data)
+        scene_data["buffers"][0]["uri"] = path.with_suffix(".bin").name
+        path.write_text(json.dumps(scene_data), encoding="utf-8")
+        return
     meta = json.dumps(scene_data, separators=(",", ":")).encode()
     meta += b" " * (-len(meta) % 4)
     path.write_bytes(
@@ -115,8 +120,11 @@ def capture(exe, directory, name, *, source=None, at=0, overlay=False, replaceme
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = subprocess.SW_HIDE
+    command = [str(exe), "--capture", str(png), "--at", str(at)]
+    if source != "":
+        command.append(str(model))
     subprocess.run(
-        [str(exe), "--capture", str(png), "--at", str(at), str(model)],
+        command,
         check=True, timeout=30, env=env, startupinfo=startup,
     )
     if not png.is_file():
@@ -186,7 +194,37 @@ def verify_obj(exe, directory, colors):
     assert all(color_count(restored, color) > 500 for color in colors)
 
 
+def verify_formats(exe, directory, colors):
+    corners = [(-1., -1., 0.), (1., -1., 0.), (1., 1., 0.), (-1., 1., 0.)]
+    facets = bytearray(b"solid binary".ljust(80, b"\0") + struct.pack("<I", 2))
+    for a, b, c in [(0, 1, 2), (0, 2, 3)]:
+        facets.extend(struct.pack("<12fH", 0, 0, 0, *corners[a], *corners[b], *corners[c], 0))
+    (directory / "solid.stl").write_bytes(facets)
+    (directory / "tint.ply").write_text(
+        "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\n"
+        "property uchar red\nproperty uchar green\nproperty uchar blue\nelement face 1\n"
+        "property list uchar int vertex_indices\nend_header\n"
+        + "".join(f"{x} {y} {z} 0 255 0\n" for x, y, z in corners) + "4 0 1 2 3\n", encoding="ascii")
+    scene(directory / "motion.gltf", [(0, False, False, [0, 0, 1, 0, 1, 1, 0, 1])],
+          "swatch.png", [{"wrapS": 33071, "magFilter": 9728}], animated=True)
+    for name, ext in [("solid", "stl"), ("tint", "ply"), ("motion", "gltf")]:
+        image = capture(exe, directory, name, source=f"{name}.{ext}", at=.25)
+        meta = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
+        assert meta["triangles"] == 2 and not meta["missing_textures"]
+        assert meta["clips"] == meta["textures"] == int(ext == "gltf")
+        r, g, b = ImageStat.Stat(patch(image)).mean
+        if ext == "stl":
+            assert min(r, g, b) > 120 and b > r, (r, g, b)
+        elif ext == "ply":
+            assert g > max(r, b) + 100, (r, g, b)
+        else:
+            assert abs(meta["time"] - .25) < 1e-6
+            assert all(color_count(image, color) > 500 for color in colors)
+
+
 def verify(exe, directory):
+    empty = capture(exe, directory, "welcome", source="")
+    assert ImageStat.Stat(patch(empty)).extrema[0][1] - ImageStat.Stat(patch(empty)).extrema[0][0] > 20
     colors = [(240, 24, 27), (18, 222, 48), (34, 82, 242), (235, 213, 20)]
     swatch = Image.new("RGB", (4, 1))
     swatch.putdata(colors)
@@ -249,7 +287,8 @@ def verify(exe, directory):
     assert min(ImageStat.Stat(mirror).mean) - max(ImageStat.Stat(back).mean) > 80, "mirrored back face was not culled"
     verify_relink(exe, directory, colors)
     verify_obj(exe, directory, colors)
-    print("GPU checks passed: image sampling, mipmaps, mirroring, material-wire overlay, GLB and OBJ texture relink")
+    verify_formats(exe, directory, colors)
+    print("GPU checks passed: sampling, mipmaps, mirroring, overlay, GLB/OBJ relink, STL, PLY and glTF")
 
 
 if __name__ == "__main__":

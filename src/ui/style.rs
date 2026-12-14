@@ -68,9 +68,12 @@ pub fn apply_appearance(ctx: &Context, colors: &Palette) {
         widget.corner_radius = CornerRadius::same(5);
     }
     visuals.widgets.hovered.bg_fill = colors.hover;
+    visuals.widgets.hovered.weak_bg_fill = colors.hover;
     visuals.widgets.hovered.bg_stroke.color = colors.dim;
     visuals.widgets.active.bg_stroke.color = colors.accent;
     visuals.widgets.open.bg_stroke.color = colors.active_line;
+    visuals.widgets.noninteractive.fg_stroke.color = colors.dim;
+    visuals.widgets.noninteractive.bg_fill = colors.track;
     ctx.set_visuals_of(mode, visuals);
     ctx.set_theme(mode);
 }
@@ -84,6 +87,7 @@ pub fn panel(colors: &Palette, horizontal: i8, vertical: i8) -> Frame {
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Settings,
     Cube,
     Wire,
     Overlay,
@@ -96,6 +100,25 @@ pub enum Icon {
     Pause,
     First,
     Loop,
+}
+
+pub fn logo(painter: &Painter, center: Pos2, radius: f32, p: &Palette) {
+    let accent = p.appearance.accent;
+    let points = cube_lines()[0]
+        .iter()
+        .map(|&[x, y]| center + vec2(x, y) * radius)
+        .collect::<Vec<_>>();
+    for (i, face) in [
+        (5, mix(accent, Color32::WHITE, 0.46)),
+        (3, accent),
+        (1, mix(accent, Color32::BLACK, 0.24)),
+    ] {
+        painter.add(Shape::convex_polygon(
+            vec![points[i], points[i + 1], points[(i + 2) % 6], center],
+            face,
+            Stroke::new(1.0, p.panel),
+        ));
+    }
 }
 
 fn cube_lines() -> Vec<Vec<[f32; 2]>> {
@@ -124,6 +147,23 @@ pub fn glyph(painter: &Painter, origin: Pos2, size: f32, icon: Icon, color: Colo
         ))
     };
     match icon {
+        Icon::Settings => {
+            let mut edge = Vec::with_capacity(48);
+            for tooth in 0..8 {
+                for (offset, radius) in [
+                    (-0.5, 0.76),
+                    (-0.30, 0.76),
+                    (-0.18, 1.0),
+                    (0.18, 1.0),
+                    (0.30, 0.76),
+                ] {
+                    let angle = (tooth as f32 + offset) * std::f32::consts::FRAC_PI_4;
+                    edge.push(origin + Vec2::angled(angle) * (size * radius));
+                }
+            }
+            painter.add(Shape::closed_line(edge, stroke));
+            painter.circle_stroke(origin, size * 0.32, stroke);
+        }
         Icon::Cube | Icon::Wire | Icon::Overlay => {
             if matches!(icon, Icon::Overlay) {
                 painter.add(Shape::convex_polygon(
@@ -252,14 +292,23 @@ impl Palette {
                 Sense::hover()
             },
         );
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+        let name = match (id, icon) {
+            ("settings", _) => "设置",
+            ("view-home", _) => "恢复透视",
+            ("first", _) => "回到开头",
+            ("loop", _) => "循环播放",
+            ("play", Some(Icon::Pause)) => "暂停",
+            ("play", _) => "播放",
+            _ => label,
+        };
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
         let primary = id == "open" || id == "play";
         let (fill, border, color) = if !enabled {
             (self.field, self.line, self.disabled())
-        } else if id == "play" {
-            let (fill, ink) = self.play_button(response.hovered());
-            (fill, self.accent, ink)
-        } else if selected || primary {
+        } else if primary {
+            let (fill, ink) = self.play_button(response.hovered() || response.has_focus());
+            (fill, fill, ink)
+        } else if selected {
             (
                 self.active,
                 if response.hovered() || response.has_focus() {
@@ -275,7 +324,7 @@ impl Palette {
             (self.field, self.line, self.dim)
         };
         ui.painter()
-            .rect(rect, 5, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+            .rect(rect, 8, fill, Stroke::new(1.0, border), StrokeKind::Inside);
         if let Some(icon) = icon {
             let center = if label.is_empty() {
                 rect.center()
@@ -285,21 +334,29 @@ impl Palette {
             glyph(
                 ui.painter(),
                 center,
-                if id == "view-home" { 7.5 } else { 8.5 },
+                match id {
+                    "view-home" => 7.5,
+                    "settings" => 10.0,
+                    _ => 8.5,
+                },
                 icon,
                 color,
             );
         }
         if !label.is_empty() {
             ui.painter().text(
-                rect.center() + vec2(7.0, 0.0),
+                rect.center() + vec2(if icon.is_some() { 11.5 } else { 0.0 }, 0.0),
                 Align2::CENTER_CENTER,
                 label,
                 FontId::proportional(14.0),
                 color,
             );
         }
-        response
+        if enabled {
+            response.on_hover_cursor(CursorIcon::PointingHand)
+        } else {
+            response
+        }
     }
 
     pub fn tool(
@@ -331,7 +388,7 @@ impl Palette {
         } else {
             self.dim
         };
-        if selected || response.hovered() && enabled {
+        if selected || (response.hovered() || response.has_focus()) && enabled {
             let fill = if selected { self.active } else { self.hover };
             let edge = if selected {
                 self.active_line
@@ -339,12 +396,22 @@ impl Palette {
                 self.line
             };
             ui.painter()
-                .rect(rect, 6, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+                .rect(rect, 10, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+            if selected {
+                ui.painter().rect_filled(
+                    Rect::from_center_size(
+                        rect.left_center() + vec2(1.0, 0.0),
+                        vec2(3.0, height * 0.41),
+                    ),
+                    2,
+                    self.accent,
+                );
+            }
         }
         glyph(
             ui.painter(),
             rect.center_top() + vec2(0.0, height * 0.32),
-            9.0,
+            (height * 0.22).min(11.0),
             icon,
             color,
         );
@@ -352,10 +419,14 @@ impl Palette {
             rect.center_bottom() - vec2(0.0, height * 0.22),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(12.0),
+            FontId::proportional(if height < 44.0 { 12.0 } else { 13.0 }),
             color,
         );
-        response
+        if enabled {
+            response.on_hover_cursor(CursorIcon::PointingHand)
+        } else {
+            response
+        }
     }
 
     pub fn seekbar(&self, ui: &Ui, rect: Rect, player: &mut Playback, duration: f32) {
@@ -422,45 +493,60 @@ impl Palette {
     }
 
     pub fn empty(&self, ui: &Ui, viewport: Rect) -> Response {
-        let rect = Rect::from_center_size(viewport.center(), vec2(207.0, 136.0));
+        let compact = viewport.width() < 680.0 || viewport.height() < 370.0;
+        let size = if compact {
+            vec2(300.0, 150.0)
+        } else {
+            vec2(362.0, 202.0)
+        };
+        let rect = Rect::from_center_size(viewport.center(), size);
         let response = ui.interact(rect, ui.id().with("empty"), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Button, true, "选择 GLB、FBX 或 OBJ 文件")
-        });
-        let edge = if response.hovered() {
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "选择模型文件"));
+        let painter = ui.painter();
+        let hovered = response.hovered() || response.has_focus();
+        let edge = if hovered {
             self.accent
         } else {
-            self.strong_line()
+            self.active_line
         };
-        ui.painter().rect(
-            rect,
-            10,
-            self.panel,
-            Stroke::new(1.0, edge),
-            StrokeKind::Inside,
-        );
-        glyph(
-            ui.painter(),
-            rect.center_top() + vec2(0.0, 39.0),
-            16.0,
-            Icon::Cube,
-            self.accent,
-        );
-        ui.painter().text(
-            rect.center_top() + vec2(0.0, 78.0),
+        let fill = if hovered {
+            mix(self.panel, self.active, 0.42)
+        } else {
+            self.panel
+        };
+        painter.rect(rect, 18, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+        let center = rect.center_top() + vec2(0.0, size.y * 0.31);
+        let radius = if compact { 21.0 } else { 28.0 };
+        for (scale, amount) in [(2.1, 0.35), (1.65, 0.7)] {
+            let c = center + vec2(0.0, radius * 0.68);
+            let w = radius * scale;
+            let h = w * 0.40;
+            painter.add(Shape::closed_line(
+                vec![
+                    c - vec2(w, 0.0),
+                    c - vec2(0.0, h),
+                    c + vec2(w, 0.0),
+                    c + vec2(0.0, h),
+                ],
+                Stroke::new(1.2, mix(fill, edge, amount)),
+            ));
+        }
+        logo(painter, center, radius, self);
+        painter.text(
+            rect.center_top() + vec2(0.0, size.y * 0.66),
             Align2::CENTER_CENTER,
-            "拖入模型以预览",
-            FontId::proportional(17.0),
+            "拖入模型或点击打开",
+            FontId::proportional(if compact { 17.0 } else { 20.0 }),
             self.text,
         );
-        ui.painter().text(
-            rect.center_top() + vec2(0.0, 105.0),
+        painter.text(
+            rect.center_top() + vec2(0.0, size.y * 0.83),
             Align2::CENTER_CENTER,
-            "GLB / FBX / OBJ · 或点击选择文件",
-            FontId::proportional(12.0),
+            model_preview::import::FORMAT_LIST,
+            FontId::proportional(14.0),
             self.dim,
         );
-        response
+        response.on_hover_cursor(CursorIcon::PointingHand)
     }
 
     pub fn orientation(&self, ui: &mut Ui, viewport: Rect, camera: &Camera) -> Option<View> {
@@ -587,18 +673,6 @@ pub fn grouped(amount: usize) -> String {
 }
 
 impl Palette {
-    pub fn footer_text(&self, painter: &Painter, position: Pos2, align: Align2, text: &str) {
-        let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(11.5), self.dim);
-        let area = align.anchor_size(position, galley.size());
-        let [r, g, b, _] = self.field.to_array();
-        painter.rect_filled(
-            area.expand2(vec2(6.0, 4.0)),
-            4,
-            Color32::from_rgba_unmultiplied(r, g, b, 230),
-        );
-        painter.galley(area.min, galley, self.dim);
-    }
-
     pub fn notice(&self, painter: &Painter, position: Pos2, text: &str, error: bool, width: f32) {
         let color = if error { self.error } else { self.text };
         let galley = painter.layout(

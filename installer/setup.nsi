@@ -12,43 +12,6 @@ SetCompressor /SOLID lzma
 !define UNINSTALL_FILE "ModelQuicklook-Uninstall.exe"
 !define APP_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ModelQuicklook"
 !define THUMB_DLL "model-preview-thumbnail-${APP_VERSION}.dll"
-!define THUMB_CLSID "{EB7151C4-239F-4590-9FA4-6878E2EF1AE3}"
-!define THUMB_IID "{E357FCCD-A995-4576-B01F-234630154E96}"
-!define THUMB_SERVER "Software\Classes\CLSID\${THUMB_CLSID}\InprocServer32"
-
-!macro RegisterThumbnail Ext
-    ClearErrors
-    ReadRegStr $0 HKCR "${Ext}\ShellEx\${THUMB_IID}" ""
-    ReadRegStr $1 HKCR "SystemFileAssociations\${Ext}\ShellEx\${THUMB_IID}" ""
-    ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\${Ext}\UserChoice" "ProgId"
-    ${If} $2 == ""
-        ReadRegStr $2 HKCR "${Ext}" ""
-    ${EndIf}
-    StrCpy $3 ""
-    ${If} $2 != ""
-        ReadRegStr $3 HKCR "$2\ShellEx\${THUMB_IID}" ""
-    ${EndIf}
-    ${If} $0 == ""
-    ${AndIf} $1 == ""
-    ${AndIf} $3 == ""
-        ClearErrors
-        WriteRegStr HKCU "Software\Classes\SystemFileAssociations\${Ext}\ShellEx\${THUMB_IID}" "" "${THUMB_CLSID}"
-        ${If} ${Errors}
-            SetErrorLevel 1
-            Abort "资源管理器缩略图注册失败。"
-        ${EndIf}
-    ${EndIf}
-!macroend
-
-!macro UnregisterThumbnail Ext
-    ReadRegStr $0 HKCU "Software\Classes\SystemFileAssociations\${Ext}\ShellEx\${THUMB_IID}" ""
-    ${If} $0 == "${THUMB_CLSID}"
-        DeleteRegValue HKCU "Software\Classes\SystemFileAssociations\${Ext}\ShellEx\${THUMB_IID}" ""
-        DeleteRegKey /ifempty HKCU "Software\Classes\SystemFileAssociations\${Ext}\ShellEx\${THUMB_IID}"
-        DeleteRegKey /ifempty HKCU "Software\Classes\SystemFileAssociations\${Ext}\ShellEx"
-        DeleteRegKey /ifempty HKCU "Software\Classes\SystemFileAssociations\${Ext}"
-    ${EndIf}
-!macroend
 
 Name "${APP_NAME}"
 OutFile "${SETUP_OUTPUT}"
@@ -134,16 +97,12 @@ Section "模型快览（必需）"
     WriteRegDWORD HKCU "${APP_KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${APP_KEY}" "NoRepair" 1
     ClearErrors
-    WriteRegStr HKCU "${THUMB_SERVER}" "" "$INSTDIR\thumbnail\${THUMB_DLL}"
-    WriteRegStr HKCU "${THUMB_SERVER}" "ThreadingModel" "Apartment"
+    ExecWait '"$INSTDIR\${APP_FILE}" --install-shell' $0
     ${If} ${Errors}
+    ${OrIf} $0 != 0
         SetErrorLevel 1
-        Abort "资源管理器缩略图注册失败。"
+        Abort "文件关联与缩略图注册失败。请重新运行安装程序。"
     ${EndIf}
-    !insertmacro RegisterThumbnail ".glb"
-    !insertmacro RegisterThumbnail ".fbx"
-    !insertmacro RegisterThumbnail ".obj"
-    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 Section /o "在桌面创建快捷方式"
@@ -156,20 +115,22 @@ Section "Uninstall"
     SetOutPath "$TEMP"
     ReadRegStr $0 HKCU "${APP_KEY}" "InstallLocation"
     ${If} $0 == $INSTDIR
+        ${If} ${FileExists} "$INSTDIR\${APP_FILE}"
+            ClearErrors
+            ExecWait '"$INSTDIR\${APP_FILE}" --uninstall-shell' $1
+            ${If} ${Errors}
+            ${OrIf} $1 != 0
+                SetErrorLevel 1
+                Abort "无法注销模型快览的文件关联与缩略图。请重试。"
+            ${EndIf}
+        ${Else}
+            SetErrorLevel 1
+            MessageBox MB_OK|MB_ICONSTOP "模型快览主程序缺失，无法清理文件关联。请先重新安装以修复，再卸载。" /SD IDOK
+            Abort
+        ${EndIf}
         Delete "$SMPROGRAMS\${APP_NAME}.lnk"
         Delete "$DESKTOP\${APP_NAME}.lnk"
         DeleteRegKey HKCU "${APP_KEY}"
-    ${EndIf}
-    ReadRegStr $0 HKCU "${THUMB_SERVER}" ""
-    ${If} $0 == "$INSTDIR\thumbnail\${THUMB_DLL}"
-        !insertmacro UnregisterThumbnail ".glb"
-        !insertmacro UnregisterThumbnail ".fbx"
-        !insertmacro UnregisterThumbnail ".obj"
-        DeleteRegValue HKCU "${THUMB_SERVER}" ""
-        DeleteRegValue HKCU "${THUMB_SERVER}" "ThreadingModel"
-        DeleteRegKey /ifempty HKCU "${THUMB_SERVER}"
-        DeleteRegKey /ifempty HKCU "Software\Classes\CLSID\${THUMB_CLSID}"
-        System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
     ${EndIf}
     Delete "$INSTDIR\${APP_FILE}"
     Delete /REBOOTOK "$INSTDIR\thumbnail\model-preview-thumbnail-*.dll"
