@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="174" height="48" viewBox="0 0 174 48" role="img" aria-label="Portable EXE">
+  <rect x=".5" y=".5" width="173" height="47" rx="10" fill="#14263f" stroke="#496686"/>
+  <path d="M27 14l9 5v10l-9 5-9-5V19l9-5Zm0 20V24l9-5m-9 5-9-5" fill="none" stroke="#97d8ff" stroke-width="1.7" stroke-linejoin="round"/>
+  <text x="101" y="29" text-anchor="middle" font-family="system-ui, Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#fff">Portable EXE</text>
+</svg>
