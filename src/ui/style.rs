@@ -113,6 +113,12 @@ pub fn panel(colors: &Palette, horizontal: i8, vertical: i8) -> Frame {
 #[derive(Clone, Copy)]
 pub enum Icon {
     Settings,
+    Previous,
+    Next,
+    Filmstrip,
+    Reload,
+    Fullscreen,
+    ExitFullscreen,
     Cube,
     Wire,
     Overlay,
@@ -125,6 +131,30 @@ pub enum Icon {
     Pause,
     First,
     Loop,
+}
+
+pub fn surface(painter: &Painter, rect: Rect, p: &Palette, radius: u8) {
+    let shadow = if p.appearance.mode == Theme::Dark {
+        42
+    } else {
+        21
+    };
+    painter.add(
+        eframe::egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 16,
+            spread: 0,
+            color: Color32::from_black_alpha(shadow),
+        }
+        .as_shape(rect, CornerRadius::same(radius)),
+    );
+    painter.rect(
+        rect,
+        radius,
+        p.panel,
+        Stroke::new(1., p.line),
+        StrokeKind::Inside,
+    );
 }
 
 fn logo(painter: &Painter, center: Pos2, radius: f32, p: &Palette) {
@@ -172,6 +202,54 @@ pub fn glyph(painter: &Painter, origin: Pos2, size: f32, icon: Icon, color: Colo
         ))
     };
     match icon {
+        Icon::Previous | Icon::Next => {
+            let k = if matches!(icon, Icon::Next) { 1. } else { -1. };
+            line(&[[-0.30 * k, -0.68], [0.38 * k, 0.], [-0.30 * k, 0.68]]);
+        }
+        Icon::Reload => {
+            let arc: Vec<_> = (0..=28)
+                .map(|i| {
+                    let a = -0.57 + i as f32 * 0.19;
+                    [a.cos() * 0.82, a.sin() * 0.82]
+                })
+                .collect();
+            line(&arc);
+            line(&[[0.68, -0.96], [0.68, -0.43], [0.15, -0.43]]);
+        }
+        Icon::ExitFullscreen => {
+            for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                line(&[
+                    [0.86 * x, 0.31 * y],
+                    [0.31 * x, 0.31 * y],
+                    [0.31 * x, 0.86 * y],
+                ]);
+            }
+        }
+        Icon::Fullscreen => {
+            for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                line(&[
+                    [0.31 * x, 0.86 * y],
+                    [0.86 * x, 0.86 * y],
+                    [0.86 * x, 0.31 * y],
+                ]);
+            }
+        }
+        Icon::Filmstrip => {
+            for x in [-1., 1.] {
+                line(&[
+                    [x * 0.61, -0.55],
+                    [x * 0.95, -0.55],
+                    [x * 0.95, 0.55],
+                    [x * 0.61, 0.55],
+                ]);
+            }
+            painter.rect_stroke(
+                Rect::from_center_size(origin, vec2(size * 0.86, size * 1.52)),
+                1,
+                stroke,
+                StrokeKind::Middle,
+            );
+        }
         Icon::Settings => {
             let mut edge = Vec::with_capacity(48);
             for tooth in 0..8 {
@@ -318,6 +396,13 @@ impl Palette {
             },
         );
         let name = match (id, icon) {
+            ("open", _) => text().open,
+            (_, Some(Icon::Previous)) => text().previous,
+            (_, Some(Icon::Next)) => text().next_model,
+            (_, Some(Icon::Filmstrip)) => text().filmstrip,
+            (_, Some(Icon::Reload)) => text().reload,
+            (_, Some(Icon::Fullscreen)) => text().fullscreen,
+            (_, Some(Icon::ExitFullscreen)) => text().leave_full,
             ("settings", _) => text().settings,
             ("view-home", _) => text().home,
             ("first", _) => text().first,
@@ -329,9 +414,9 @@ impl Palette {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
         let primary = id == "open" || id == "play";
         let (fill, border, color) = if !enabled {
-            (self.field, self.line, self.disabled())
+            (Color32::TRANSPARENT, Color32::TRANSPARENT, self.disabled())
         } else if primary {
-            let (fill, ink) = self.play_button(response.hovered() || response.has_focus());
+            let (fill, ink) = self.primary_button(response.hovered() || response.has_focus());
             (fill, fill, ink)
         } else if selected {
             (
@@ -344,12 +429,29 @@ impl Palette {
                 self.accent,
             )
         } else if response.hovered() || response.has_focus() {
-            (self.hover, self.strong_line(), self.text)
+            (
+                self.hover,
+                if response.has_focus() {
+                    self.accent
+                } else {
+                    self.hover
+                },
+                self.text,
+            )
         } else {
-            (self.field, self.line, self.dim)
+            if id == "missing-textures" || id == "view-home" {
+                (self.field, self.line, self.text)
+            } else {
+                (Color32::TRANSPARENT, Color32::TRANSPARENT, self.dim)
+            }
         };
-        ui.painter()
-            .rect(rect, 8, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+        ui.painter().rect(
+            rect,
+            if id == "play" { 17 } else { 8 },
+            fill,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
         if let Some(icon) = icon {
             let center = if label.is_empty() {
                 rect.center()
@@ -365,7 +467,7 @@ impl Palette {
                 ui.painter(),
                 center,
                 match id {
-                    "view-home" => 7.5,
+                    "view-home" => 9.0,
                     "settings" => 10.0,
                     _ => 8.5,
                 },
@@ -420,10 +522,10 @@ impl Palette {
         };
         if selected || (response.hovered() || response.has_focus()) && enabled {
             let fill = if selected { self.active } else { self.hover };
-            let edge = if selected {
-                self.active_line
+            let edge = if response.has_focus() {
+                self.accent
             } else {
-                self.line
+                fill
             };
             ui.painter()
                 .rect(rect, 10, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
@@ -438,24 +540,34 @@ impl Palette {
                 );
             }
         }
-        glyph(
-            ui.painter(),
-            rect.center_top() + vec2(0.0, height * 0.32),
-            (height * 0.22).min(11.0),
-            icon,
-            color,
-        );
-        ui.painter().text(
-            rect.center_bottom() - vec2(0.0, height * 0.22),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(if height < 44.0 || label.chars().count() >= 5 {
-                11.5
-            } else {
-                13.0
-            }),
-            color,
-        );
+        if height < 46. {
+            glyph(
+                ui.painter(),
+                rect.center(),
+                (height * 0.29).min(10.5),
+                icon,
+                color,
+            );
+        } else {
+            glyph(
+                ui.painter(),
+                rect.center_top() + vec2(0.0, height * 0.32),
+                (height * 0.22).min(11.0),
+                icon,
+                color,
+            );
+            ui.painter().text(
+                rect.center_bottom() - vec2(0.0, height * 0.22),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(if height < 44.0 || label.chars().count() >= 5 {
+                    11.5
+                } else {
+                    13.0
+                }),
+                color,
+            );
+        }
         if enabled {
             response.on_hover_cursor(CursorIcon::PointingHand)
         } else {
@@ -507,30 +619,6 @@ impl Palette {
             .circle_filled(pos2(x, y), if response.dragged() { 7.0 } else { 6.0 }, fill);
     }
 
-    pub fn view_badge(&self, painter: &Painter, position: Pos2, label: &str) {
-        let width = painter
-            .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), self.text)
-            .size()
-            .x
-            + 29.0;
-        let r = Rect::from_min_size(position, vec2(width.max(57.0), 25.0));
-        painter.rect(
-            r,
-            4,
-            self.panel,
-            Stroke::new(1.0, self.line),
-            StrokeKind::Inside,
-        );
-        painter.circle_filled(r.left_center() + vec2(10.0, 0.0), 2.4, self.accent);
-        painter.text(
-            r.left_center() + vec2(19.0, 0.0),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(12.0),
-            self.text,
-        );
-    }
-
     pub fn empty(&self, ui: &Ui, viewport: Rect) -> Response {
         let compact = viewport.width() < 680.0 || viewport.height() < 370.0;
         let size = if compact {
@@ -553,7 +641,10 @@ impl Palette {
         } else {
             self.panel
         };
-        painter.rect(rect, 18, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+        surface(painter, rect, self, 18);
+        if hovered {
+            painter.rect(rect, 18, fill, Stroke::new(1., edge), StrokeKind::Inside);
+        }
         let center = rect.center_top() + vec2(0.0, size.y * 0.31);
         let radius = if compact { 21.0 } else { 28.0 };
         for (scale, amount) in [(2.1, 0.35), (1.65, 0.7)] {
@@ -589,8 +680,8 @@ impl Palette {
     }
 
     pub fn orientation(&self, ui: &mut Ui, viewport: Rect, camera: &Camera) -> Option<View> {
-        let center = viewport.right_top() + vec2(-68.0, 89.0);
-        let home = Rect::from_min_size(viewport.right_top() + vec2(-43.0, 14.0), vec2(28.0, 28.0));
+        let center = viewport.right_top() + vec2(-72., 90.);
+        let home = Rect::from_min_size(viewport.right_top() + vec2(-48., 16.), vec2(32., 32.));
         let mut picked = None;
         if self
             .button_at(ui, "view-home", home, Some(Icon::Home), "", false, true)
@@ -660,15 +751,20 @@ impl Palette {
                 );
             }
         }
-        let selector = Rect::from_min_size(center + vec2(-55.0, 47.0), vec2(110.0, 26.0));
+        let selector =
+            Rect::from_center_size(cube.center_bottom() + vec2(0., 26.), vec2(110., 28.));
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(selector)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
                 ComboBox::from_id_salt("view-menu")
-                    .width(110.0)
-                    .selected_text(camera.view.label())
+                    .width(selector.width())
+                    .selected_text(
+                        RichText::new(camera.view.label())
+                            .size(13.)
+                            .color(self.text),
+                    )
                     .show_ui(ui, |ui| {
                         for view in View::PRESETS {
                             if ui

@@ -297,6 +297,16 @@ fn collada_resolves_offsets_uvs_materials_and_nested_node_transforms() {
     let model = check_both(&dir, "model.DAE", dae.as_bytes(), 2);
     assert_eq!(model.textures.len(), 1);
     assert!(model.missing_textures.is_empty());
+    let cache = import::TextureCache::default();
+    let (geometry, mut pending) =
+        import::staged(&dir.0.join("model.DAE"), &[], &cache, dae.as_bytes()).unwrap();
+    assert_eq!(geometry.triangle_count(), model.triangle_count());
+    assert!(geometry.textures[0].is_none() && geometry.missing_textures.is_empty());
+    assert_eq!(pending.len(), 1);
+    let image = pending.pop().unwrap();
+    assert_eq!(image.index, 0);
+    let decoded = cache.load(&image.bytes, &image.name).unwrap();
+    assert_eq!(decoded.rgba, model.textures[0].as_ref().unwrap().rgba);
     assert_eq!(model.meshes[0].vertices[0].uv, [0., 0.]);
     assert!((model.bounds.min.x - 4.).abs() < 1e-5 && (model.bounds.min.y - 2.).abs() < 1e-5);
     assert!(

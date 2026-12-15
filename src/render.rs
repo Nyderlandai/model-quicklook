@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     num::NonZeroU64,
     sync::{
-        Arc,
+        Arc, LazyLock, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Instant,
@@ -25,7 +25,10 @@ use model_preview::{
 
 use mipmaps::{IMAGE_FORMATS, Mipmaps};
 
-pub const MSAA: u16 = 4;
+// Keep the egui swapchain and the viewport pipelines at the same sample count.
+pub fn samples(software: bool) -> u16 {
+    if software { 1 } else { 4 }
+}
 const DEPTH: gpu::TextureFormat = gpu::TextureFormat::Depth24Plus;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -58,6 +61,19 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// Move the projected scene into the free space without changing the saved camera.
+    pub fn reserve_bottom(mut self, fraction: f32) -> Self {
+        if fraction > 0. {
+            let offset = fraction.min(0.45);
+            let s = 1. - offset;
+            let adjust = Mat4::from_translation(glam::vec3(0., offset, 0.))
+                * Mat4::from_scale(glam::vec3(s, s, 1.));
+            self.view_projection = adjust * self.view_projection;
+            self.inverse_projection = self.view_projection.inverse();
+        }
+        self
+    }
+
     pub fn new(
         camera: &Camera,
         aspect: f32,
@@ -161,7 +177,7 @@ pub struct Upload {
     mesh_layout: gpu::BindGroupLayout,
     material_layout: gpu::BindGroupLayout,
     default_tex: gpu::TextureView,
-    mipmaps: Mipmaps,
+    mipmaps: Arc<OnceLock<Mipmaps>>,
     polygon_line: bool,
 }
 
@@ -480,15 +496,20 @@ impl Upload {
     }
 }
 
+// Each variant is compiled on its first draw and reused for the lifetime of the
+// device. An opaque model no longer waits for blend, overlay and wire shaders.
+type Pipeline =
+    LazyLock<gpu::RenderPipeline, Box<dyn FnOnce() -> gpu::RenderPipeline + Send + Sync>>;
+
 pub struct Renderer {
     pub model: Option<GpuModel>,
     frame_buffer: gpu::Buffer,
     frame_group: gpu::BindGroup,
-    backdrop: gpu::RenderPipeline,
-    paint: [[gpu::RenderPipeline; 4]; 2],
-    solid: [gpu::RenderPipeline; 2],
-    wire: gpu::RenderPipeline,
-    overlay: [gpu::RenderPipeline; 2],
+    backdrop: Pipeline,
+    paint: [[Pipeline; 4]; 2],
+    solid: [Pipeline; 2],
+    wire: Pipeline,
+    overlay: [Pipeline; 2],
 }
 
 fn buffer(device: &gpu::Device, label: &str, usage: gpu::BufferUsages, data: &[u8]) -> gpu::Buffer {
@@ -503,7 +524,7 @@ fn texture_view(
     device: &gpu::Device,
     queue: &gpu::Queue,
     source: &Texture,
-    mipmaps: &Mipmaps,
+    mipmaps: &OnceLock<Mipmaps>,
     mips: ImageMips,
 ) -> GpuImage {
     let size = gpu::Extent3d {
@@ -544,7 +565,13 @@ fn texture_view(
             size,
         );
         if levels[kind] > 1 {
-            mipmaps.generate(device, queue, &texture, levels[kind], kind);
+            mipmaps.get_or_init(|| Mipmaps::new(device)).generate(
+                device,
+                queue,
+                &texture,
+                levels[kind],
+                kind,
+            );
         }
         texture
     };
@@ -694,77 +721,86 @@ impl Renderer {
             step_mode: gpu::VertexStepMode::Vertex,
             attributes: &ATTRIBUTES,
         };
-        let pipeline = |fragment: &str,
+        let format = state.target_format;
+        let sample_count = samples(state.adapter.get_info().device_type == gpu::DeviceType::Cpu);
+        let pipeline = |fragment: &'static str,
                         background: bool,
                         blend: bool,
                         cull: bool,
                         facing: gpu::FrontFace,
                         wire: bool,
-                        polygon_line: bool| {
-            let overlay = fragment.starts_with("overlay_");
-            let (layout, vs, buffers) = if background {
-                (&background_layout, "background_vertex", &[][..])
-            } else if overlay {
-                (
-                    &draw_layout,
-                    "overlay_vertex",
-                    std::slice::from_ref(&vertex),
-                )
+                        polygon_line: bool|
+         -> Pipeline {
+            let device = device.clone();
+            let shader = shader.clone();
+            let vertex = vertex.clone();
+            let layout = if background {
+                background_layout.clone()
             } else {
-                (&draw_layout, "model_vertex", std::slice::from_ref(&vertex))
+                draw_layout.clone()
             };
-            device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
-                label: Some(fragment),
-                layout: Some(layout),
-                vertex: gpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vs),
-                    buffers,
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(gpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets: &[Some(gpu::ColorTargetState {
-                        format: state.target_format,
-                        blend: blend.then_some(gpu::BlendState::ALPHA_BLENDING),
-                        write_mask: gpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: gpu::PrimitiveState {
-                    front_face: facing,
-                    cull_mode: cull.then_some(gpu::Face::Back),
-                    topology: if wire && !polygon_line {
-                        gpu::PrimitiveTopology::LineList
-                    } else {
-                        gpu::PrimitiveTopology::TriangleList
+            LazyLock::new(Box::new(move || {
+                let overlay = fragment.starts_with("overlay_");
+                let (vs, buffers) = if background {
+                    ("background_vertex", &[][..])
+                } else if overlay {
+                    ("overlay_vertex", std::slice::from_ref(&vertex))
+                } else {
+                    ("model_vertex", std::slice::from_ref(&vertex))
+                };
+                device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
+                    label: Some(fragment),
+                    layout: Some(&layout),
+                    vertex: gpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(vs),
+                        buffers,
+                        compilation_options: Default::default(),
                     },
-                    polygon_mode: if wire && polygon_line {
-                        gpu::PolygonMode::Line
-                    } else {
-                        gpu::PolygonMode::Fill
+                    fragment: Some(gpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fragment),
+                        compilation_options: Default::default(),
+                        targets: &[Some(gpu::ColorTargetState {
+                            format,
+                            blend: blend.then_some(gpu::BlendState::ALPHA_BLENDING),
+                            write_mask: gpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: gpu::PrimitiveState {
+                        front_face: facing,
+                        cull_mode: cull.then_some(gpu::Face::Back),
+                        topology: if wire && !polygon_line {
+                            gpu::PrimitiveTopology::LineList
+                        } else {
+                            gpu::PrimitiveTopology::TriangleList
+                        },
+                        polygon_mode: if wire && polygon_line {
+                            gpu::PolygonMode::Line
+                        } else {
+                            gpu::PolygonMode::Fill
+                        },
+                        ..Default::default()
                     },
-                    ..Default::default()
-                },
-                depth_stencil: Some(gpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: !background && !blend,
-                    depth_compare: if background {
-                        gpu::CompareFunction::Always
-                    } else {
-                        gpu::CompareFunction::LessEqual
+                    depth_stencil: Some(gpu::DepthStencilState {
+                        format: DEPTH,
+                        depth_write_enabled: !background && !blend,
+                        depth_compare: if background {
+                            gpu::CompareFunction::Always
+                        } else {
+                            gpu::CompareFunction::LessEqual
+                        },
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: gpu::MultisampleState {
+                        count: sample_count.into(),
+                        ..Default::default()
                     },
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: gpu::MultisampleState {
-                    count: MSAA.into(),
-                    ..Default::default()
-                },
-                multiview: None,
-                cache: None,
-            })
+                    multiview: None,
+                    cache: None,
+                })
+            }))
         };
         let polygon_line = device.features().contains(gpu::Features::POLYGON_MODE_LINE);
         let front = [gpu::FrontFace::Ccw, gpu::FrontFace::Cw];
@@ -809,7 +845,7 @@ impl Renderer {
             };
             pipeline(fragment, false, true, false, facing, true, polygon_line)
         });
-        let mipmaps = Mipmaps::new(device);
+        let mipmaps = Arc::new(OnceLock::new());
         let default_tex = texture_view(
             device,
             &state.queue,

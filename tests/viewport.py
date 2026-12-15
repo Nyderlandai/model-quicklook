@@ -108,16 +108,18 @@ def scene(path, panels, image=None, samplers=None, animated=False, joint_scale=N
     )
 
 
-def capture(exe, directory, name, *, source=None, at=0, overlay=False, replacements=(), language=None):
+def capture(exe, directory, name, *, source=None, at=0, overlay=False, replacements=(),
+            language=None, extra=(), options=None):
     png = directory / f"{name}.png"
     png.unlink(missing_ok=True)
     model = directory / (source or name)
     if not model.suffix:
         model = model.with_suffix(".glb")
     env = os.environ.copy()
+    env.update(options or {})
     if language:
         env["MODEL_PREVIEW_CAPTURE_LANGUAGE"] = language
-    env["MODEL_PREVIEW_CAPTURE_MODE"] = "overlay" if overlay else ""
+    env["MODEL_PREVIEW_CAPTURE_MODE"] = "overlay" if overlay else (options or {}).get("MODEL_PREVIEW_CAPTURE_MODE", "")
     env.pop("MODEL_PREVIEW_CAPTURE_RELINK", None)
     if replacements:
         env["MODEL_PREVIEW_CAPTURE_RELINK"] = os.pathsep.join(str(path) for path in replacements)
@@ -127,6 +129,7 @@ def capture(exe, directory, name, *, source=None, at=0, overlay=False, replaceme
     command = [str(exe), "--capture", str(png), "--at", str(at)]
     if source != "":
         command.append(str(model))
+    command.extend(str(path) for path in extra)
     subprocess.run(
         command,
         check=True, timeout=30, env=env, startupinfo=startup,
@@ -262,6 +265,7 @@ def verify_static_formats(exe, directory):
     for ext, language in zip(("off", "dae", "3ds", "3mf"), ("en", "zh-CN", "ja", "ko")):
         name = f"square-{ext}"
         img = capture(exe, directory, name, source=f"square.{ext}", language=language)
+        verify_view_picker(img, 1280)
         info = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
         assert info["triangles"] == 2 and info["language"] == language
         assert max(abs(v) for v in info["camera_target"]) < 1e-5
@@ -278,8 +282,76 @@ def verify_static_formats(exe, directory):
         assert info["language"] == result, (choice, info["language"], result)
 
 
+def verify_view_picker(image, logical_width):
+    # The perspective selector sits below the view cube, even in the compact window.
+    scale = image.width / logical_width
+
+    def contrast(box):
+        region = image.crop(tuple(round(v * scale) for v in box))
+        return max(hi - lo for lo, hi in region.getextrema())
+
+    assert contrast((logical_width - 125, 207, logical_width - 18, 230)) > 60
+    assert contrast((19, 78, 121, 100)) < 40, "unexpected duplicate view selector on the left"
+
+
+def verify_first_use_pipelines(exe, directory):
+    # Each capture creates a fresh device, with no render pipelines from a previous mode.
+    renders = {}
+    for mode in ("material", "solid", "wire", "overlay"):
+        renders[mode] = capture(exe, directory, "pipeline-" + mode, source="square.off",
+                                options={"MODEL_PREVIEW_CAPTURE_MODE": mode,
+                                         "MODEL_PREVIEW_CAPTURE_THEME": "dark"})
+    width, height = renders["solid"].size
+    region = (width // 2 - 75, height // 2 - 65, width // 2 + 75, height // 2 + 65)
+    means = {mode: ImageStat.Stat(img.crop(region).convert("L")).mean[0]
+             for mode, img in renders.items()}
+    assert means["solid"] > means["wire"] + 40, means
+    assert abs(means["material"] - means["overlay"]) < 10, means
+    wire = renders["wire"].crop((width // 3, height // 3, width * 2 // 3, height * 2 // 3))
+    assert max(hi - lo for lo, hi in wire.getextrema()) > 50, "wire shader did not draw edges"
+
+
+def verify_software_rendering(exe, directory, colors):
+    # Use a real software adapter, without writing to the user's registry.
+    for mode in ("material", "overlay"):
+        name = "cpu-" + mode
+        img = capture(exe, directory, name, source="motion.gltf", at=.25,
+                      options={"MODEL_PREVIEW_CAPTURE_GPU": "off",
+                               "MODEL_PREVIEW_CAPTURE_MODE": mode})
+        info = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
+        assert info["software"] and info["device_type"] == "Cpu"
+        assert info["samples"] == 1 and info["triangles"] == 2
+        assert info["textures"] == info["clips"] == 1 and abs(info["time"] - .25) < 1e-6
+        assert all(color_count(img, color) > 500 for color in colors)
+
+
+def verify_browser(exe, directory):
+    folder = directory / "model-list"
+    folder.mkdir(exist_ok=True)
+    names = ["Item 10.off", "Item 2.off", "Item 1.off"]
+    for f in names:
+        (folder / f).write_bytes((directory / "square.off").read_bytes())
+    (folder / "Item 3.mtl").write_text("# ignored", encoding="ascii")
+    options = {"MODEL_PREVIEW_CAPTURE_FOLDER": "1", "MODEL_PREVIEW_CAPTURE_PANEL": "strip"}
+    strip = capture(exe, folder, "list", source=names[1], options=options)
+    meta = json.loads((folder / "list.json").read_text(encoding="utf-8"))
+    assert (meta["name"], meta["position"], meta["files"], meta["thumbnails"]) == (names[1], 2, 3, 3)
+    assert 0 < meta["first_frame_ms"] <= meta["startup_to_frame_ms"] <= meta["capture_from_start_ms"] + 1
+    few = capture(exe, folder, "selection", source=names[0], extra=[folder / names[2]],
+                  language="ja", options={**options, "MODEL_PREVIEW_CAPTURE_COMPACT": "1"})
+    meta = json.loads((folder / "selection.json").read_text(encoding="utf-8"))
+    assert (meta["name"], meta["position"], meta["files"], meta["thumbnails"]) == (names[0], 1, 2, 2)
+    assert few.width < .6 * strip.width and few.height < .6 * strip.height
+    verify_view_picker(few, 620)
+    for img in (strip, few):
+        # The bottom strip contains bright rendered thumbnails, not empty slots.
+        bottom = img.crop((img.width * .36, img.height * .76, img.width * .64, img.height * .88))
+        assert max(ImageStat.Stat(bottom).stddev) > 12
+
+
 def verify(exe, directory):
     empty = capture(exe, directory, "welcome", source="")
+    verify_view_picker(empty, 1280)
     assert ImageStat.Stat(patch(empty)).extrema[0][1] - ImageStat.Stat(patch(empty)).extrema[0][0] > 20
     # Open occupies the former branding slot. Only Settings remains on the right.
     scale = empty.width / 1280
@@ -356,7 +428,10 @@ def verify(exe, directory):
     verify_obj(exe, directory, colors)
     verify_formats(exe, directory, colors)
     verify_static_formats(exe, directory)
-    print("GPU checks passed: sampling, mipmaps, mirroring, overlay, GLB/OBJ relink, STL, PLY, glTF, 3MF, DAE, 3DS, OFF and four languages with Windows detection")
+    verify_first_use_pipelines(exe, directory)
+    verify_software_rendering(exe, directory, colors)
+    verify_browser(exe, directory)
+    print("Default and CPU renderer checks passed: browsing, compact filmstrip, sampling, mipmaps, mirroring, overlay, GLB/OBJ relink, STL, PLY, glTF, 3MF, DAE, 3DS, OFF and four languages with Windows detection")
 
 
 if __name__ == "__main__":

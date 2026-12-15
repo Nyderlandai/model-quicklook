@@ -1,6 +1,6 @@
 [package]
 name = "model-preview"
-version = "1.5.0"
+version = "1.6.2"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
@@ -13,7 +13,7 @@ resolver = "3"
 
 [features]
 default = ["native"]
-native = ["dep:eframe", "dep:rfd", "dep:wgpu", "dep:windows", "dep:winreg"]
+native = ["dep:eframe", "dep:rfd", "dep:wgpu", "dep:windows", "dep:winreg", "dep:windows-sys", "dep:raw-window-handle"]
 
 [[bin]]
 name = "model-preview"
@@ -42,8 +42,14 @@ wgpu = { version = "27.0.1", default-features = false, features = ["std", "dx12"
 zip = { version = "8.6", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = { version = "0.6", optional = true }
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation", "Win32_Security", "Win32_System_Threading",
+    "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_Graphics_Gdi",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse",
+] }
 winreg = { version = "0.56", features = ["transactions"], optional = true }
-windows = { version = "0.58", features = ["Foundation", "UI_ViewManagement", "Win32_Globalization", "Win32_System_WinRT", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
+windows = { version = "0.58", features = ["Foundation", "UI_ViewManagement", "Win32_Globalization", "Win32_System_WinRT", "Win32_System_Com", "Win32_System_Variant", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
 
 [build-dependencies]
 embed-resource = "3.0"

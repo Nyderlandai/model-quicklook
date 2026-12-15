@@ -1,9 +1,9 @@
-use anyhow::{Result, ensure};
-use glam::{DMat4, DVec3, DVec4, Vec3, Vec4};
-use model_preview::{
+use crate::{
     import,
     model::{Alpha, Pose},
 };
+use anyhow::{Result, ensure};
+use glam::{DMat4, DVec3, DVec4, Vec3, Vec4};
 
 const MAX_TRIANGLES: usize = 450_000;
 const DEFAULT_COLOR: Vec3 = Vec3::new(0.49, 0.58, 0.72);
@@ -20,7 +20,7 @@ pub fn load(bytes: &[u8]) -> Result<Vec<Triangle>> {
     fbx_or_obj(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes))
 }
 
-fn from_model(model: model_preview::model::Model) -> Result<Vec<Triangle>> {
+fn from_model(model: crate::model::Model) -> Result<Vec<Triangle>> {
     ensure!(
         model.triangle_count() <= MAX_TRIANGLES,
         "网格过大，已跳过缩略图"

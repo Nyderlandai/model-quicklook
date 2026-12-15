@@ -8,56 +8,65 @@
 
 <p align="center">
   <strong>Fast, native 3D previews for Windows</strong><br>
-  <a href="#performance"><strong>29 ms</strong></a> median from opening an 80,640-triangle STL to recording the first frame.
+  Open a folder of models and flip through them with the arrow keys.<br>
+  <a href="#performance"><strong>288 ms</strong> median to the first frame</a> for an 80,640-triangle PLY, including graphics initialization.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.5.0/Model-Quicklook-1.5.0-Setup-x64.exe"><img src="docs/download-setup-en.svg" width="208" height="48" alt="Download installer"></a>
+  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.6.2/Model-Quicklook-1.6.2-Setup-x64.exe"><img src="docs/download-setup-en.svg" width="208" height="48" alt="Download installer"></a>
   &nbsp;
-  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.5.0/Model-Quicklook-1.5.0-Portable-x64.exe"><img src="docs/download-portable-en.svg" width="174" height="48" alt="Download portable EXE"></a>
+  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.6.2/Model-Quicklook-1.6.2-Portable-x64.exe"><img src="docs/download-portable-en.svg" width="174" height="48" alt="Download portable EXE"></a>
 </p>
 
 <p align="center">
-  Windows 10 / 11 x64　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/tag/v1.5.0">v1.5.0 release notes</a>　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.5.0/SHA256SUMS.txt">SHA-256 checksums</a>　·　<a href="LICENSE">MIT</a>
+  Windows 10 / 11 x64　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/tag/v1.6.2">v1.6.2 release notes</a>　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.6.2/SHA256SUMS.txt">SHA-256 checksums</a>　·　<a href="LICENSE">MIT</a>
 </p>
 
-![A PLY mesh with vertex colors in the dark viewport](docs/ply-preview.png)
+![Browsing a folder of six models with a vertex-colored PLY selected](docs/ply-preview.png)
 
-Browse models as thumbnails in File Explorer. Drag a file into Model Quicklook to inspect its materials, see the wireframe over the surface, or scrub through an animation.
+Open one file to browse its folder, or select several models to compare just those files. Press **← / →** to move through them. Hold **Ctrl** to keep the same camera angle and zoom across versions.
 
-Choose the **[installer](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.5.0/Model-Quicklook-1.5.0-Setup-x64.exe)** for Explorer thumbnails and file associations. The **[portable EXE](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.5.0/Model-Quicklook-1.5.0-Portable-x64.exe)** opens all ten formats from a single file.
+Choose the **[installer](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.6.2/Model-Quicklook-1.6.2-Setup-x64.exe)** for Explorer thumbnails and file associations. The **[portable EXE](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.6.2/Model-Quicklook-1.6.2-Portable-x64.exe)** opens all ten formats from a single file.
 
-**New in 1.5.0** · Preview **3MF, DAE, 3DS and OFF** files, including Explorer thumbnails. The viewer starts in **English**. Use the top-right gear → **Language** to switch to **简体中文**, **日本語** or **한국어**. Select **Auto (Windows)** to match your Windows display language at startup. Other languages fall back to English. Both editions remember your choice for your Windows account.
+## What's new in 1.6.2
+
+- **Browse by thumbnail.** Move the pointer to the bottom edge of the viewport or press **T** to pin the filmstrip. Click a thumbnail to jump to that model.
+- **See the mesh sooner.** Model parsing starts while the graphics device initializes. Geometry appears first, then textures load in batches. By default the viewer preloads adjacent files and reloads the current model when you save it.
+- **Use the GPU when available.** GPU acceleration is on by default. The viewer tries Vulkan, then DirectX 12, and can use Windows software rendering if no compatible GPU is available.
+- **Preview from Explorer.** Enable **Space to preview in Explorer** in [Settings](#file-explorer-previews) to open and dismiss a preview with the space bar.
 
 ## Performance
 
-| Sample | Triangles | Median time to first frame | Range over 10 runs |
+| Sample | Triangles | Median to first frame | Range over 10 runs |
 | --- | ---: | ---: | ---: |
-| Trefoil.stl · binary mesh | 80,640 | **29 ms** | 28–33 ms |
-| Spectrum.ply · vertex colors | 80,640 | **30 ms** | 29–34 ms |
-| Trefoil.3mf · compressed 3D print package | 80,640 | **44 ms** | 41–64 ms |
-| Trefoil.dae · COLLADA scene | 80,640 | **36 ms** | 33–43 ms |
-| Trefoil.3ds · two meshes | 80,640 | **34 ms** | 32–48 ms |
-| Trefoil.off · text mesh | 80,640 | **33 ms** | 31–38 ms |
-| LittlestTokyo.glb · 4 textures, 1 animation | 141,802 | **192 ms** | 187–222 ms |
+| Spectrum.ply · vertex colors | 80,640 | **288 ms** | 282–357 ms |
+| Trefoil.3mf · compressed print model | 80,640 | **295 ms** | 287–349 ms |
+| Samba Dancing.fbx · 1 animation | 55,320 | **296 ms** | 288–341 ms |
+| LittlestTokyo.glb · 4 textures, 1 animation | 141,802 | **319 ms** | 308–361 ms |
 
-We tested the v1.5.0 portable build on Windows 11 with a Ryzen 7 9700X and a GeForce RTX 5080, using Vulkan at 1280 × 800. After one warm-up per file, we opened each file in ten fresh processes. Times are rounded to the nearest millisecond.
+We tested the v1.6.2 portable EXE on Windows 11 with a Ryzen 7 9700X and a GeForce RTX 5080, using Vulkan at 1280 × 800. After one warm-up per file, we opened each sample in ten fresh processes using `--capture`. Times are rounded to the nearest millisecond.
 
-The timer starts when the viewer [requests a model](src/ui.rs#L189) and stops when it [records the first frame’s draw commands](src/render.rs#L937-L944). It excludes application startup and display latency. Results vary with hardware, storage, textures and mesh complexity. Look for **First frame** in the status bar to check your own files.
+The timer [starts after argument parsing](src/main.rs#L52) and stops when the CPU [records the first draw commands for the model](src/render.rs#L973-L979). It includes graphics initialization and model loading. Textures can still be loading at that point. Windows process creation and display latency are excluded. The v1.5.0 timer started later, so its results are not directly comparable.
 
-The viewer reads files, parses models and prepares geometry buffers on a background thread. When you open several models in one session, the texture cache can reuse decoded images they share.
+Check **First frame** in the status bar for your own models. When you switch files in an existing window, the clock starts with the open request and the viewer reuses its graphics device.
 
 ## Quick start
 
 1. **Open a model.** Click **Open model** in the upper-left corner, drop a file into the window, or press <kbd>Ctrl</kbd> + <kbd>O</kbd>. You can select the model and its companion files together. If a texture is missing, use **Relink** in the top bar to locate it for the current preview.
-2. **Inspect the mesh.** Press <kbd>4</kbd> to overlay triangle edges on the material. Click a face of the view cube to look straight at that side. Press <kbd>Home</kbd> to return to perspective.
+2. **Inspect the mesh.** Press <kbd>4</kbd> to overlay triangle edges on the material. Pick a direction on the upper-right view cube or in the menu below it. Press <kbd>Home</kbd> to return to perspective.
 3. **Preview motion.** For animated models, choose a clip in the bottom bar. Press <kbd>Space</kbd> to play or pause. Drag the timeline to scrub, change the speed or turn on looping.
 
-| Wireframe over a textured OBJ | File associations, thumbnails and cache |
+| Wireframe over a textured OBJ | GPU, file associations and browsing |
 | :---: | :---: |
-| [![Wireframe overlay in the light theme](docs/obj-preview.png)](docs/obj-preview.png) | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png"><img src="docs/settings-light.png" alt="Settings for file types, Explorer thumbnails and texture memory"></picture> |
+| [![Wireframe overlay in the light theme](docs/obj-preview.png)](docs/obj-preview.png) | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png"><img src="docs/settings-light.png" alt="Settings for GPU acceleration, file types, thumbnails, cache and browsing"></picture> |
 
-The viewer follows the Windows app theme and accent color. Change them in **Settings → Personalization → Colors**.
+The interface follows the Windows theme and accent color. The first launch uses English. Click the gear → **Language** to choose **简体中文**, **日本語**, **한국어** or **Auto (Windows)**. Auto matches the Windows display language at startup and falls back to English. Both editions remember your preference for your Windows account.
+
+### Graphics and reloading
+
+- **GPU acceleration** supports discrete and integrated graphics. Settings shows the current device even if the viewer has fallen back to CPU rendering. Turn the switch off to request software rendering. Fully exit and reopen the app after changing this setting. If you use the tray, right-click its icon to quit.
+- **CPU rendering** requires a working software renderer such as Microsoft WARP. It disables multisampling and can be slower on large meshes, high-resolution textures and animations.
+- **Reload** with **F5** if you change only an external texture, MTL or BIN file. The automatic reload setting watches the main model file.
 
 ## File Explorer previews
 
@@ -71,7 +80,10 @@ The viewer follows the Windows app theme and accent color. Change them in **Sett
   <sub>Thumbnails generated by Model Quicklook for OBJ, STL and PLY files</sub>
 </p>
 
-After installation, click the gear in the top-right corner or press <kbd>Ctrl</kbd> + <kbd>,</kbd> to open settings.
+Open settings with the top-right gear or <kbd>Ctrl</kbd> + <kbd>,</kbd>. The installer includes file associations and Explorer thumbnails.
+
+- **Space preview** — Enable **Space to preview in Explorer** and leave the viewer running. Select one model in the Explorer file list and tap **Space** to preview it. Tap **Space** again to return.
+- **Window reuse** — Opening a model with the same executable reuses the running window. Pass `--new-window` to open a separate one. **Keep running in the tray** keeps the graphics device ready after you close the window and uses some memory. Tray mode and Space preview are off by default.
 
 - **Explorer thumbnails** — Turn previews on and choose **Large icons** or **Extra large icons** in File Explorer. To refresh an outdated thumbnail, click **Refresh files…** and select the file. Windows may keep previously cached images after you turn previews off.
 - **File associations** — Select the formats that should list Model Quicklook under **Open with**. Click **Default apps** to choose the default app in Windows. Before removing a format that opens in Model Quicklook by default, pick another default app.
@@ -82,7 +94,7 @@ After installation, click the gear in the top-right corner or press <kbd>Ctrl</k
 
 Check that you installed the thumbnail component and that File Explorer allows thumbnails. Model Quicklook preserves existing thumbnail providers from other apps.
 
-Thumbnails use static geometry and base colors from the file itself. Open glTF models that reference external mesh buffers in the viewer. The thumbnail provider skips files over 24 MiB, meshes over 450,000 triangles and scenes that exceed its other resource limits. These limits apply only to Explorer previews.
+Thumbnails use static geometry and base colors from the file itself. Open glTF models that reference external mesh buffers in the viewer. The thumbnail provider skips files over 24 MiB, meshes over 450,000 triangles and scenes that exceed its other resource limits. The same limits apply to the thumbnail strip. You can still try opening the full model.
 
 </details>
 
@@ -107,8 +119,13 @@ Morph targets currently display the base mesh. If a file fails to open, [report 
 
 | Action | Mouse or keyboard |
 | --- | --- |
-| Orbit, pan, zoom | Left drag, right drag, scroll wheel |
+| Orbit, pan, zoom | Left drag, right or middle drag, scroll wheel |
 | Material, solid, wireframe, overlay | <kbd>1</kbd>　<kbd>2</kbd>　<kbd>3</kbd>　<kbd>4</kbd> |
+| Previous / next model | <kbd>←</kbd> / <kbd>→</kbd> or mouse back / forward |
+| Switch models and keep the camera | <kbd>Ctrl</kbd> + <kbd>←</kbd> / <kbd>→</kbd> |
+| Pin or hide thumbnails | <kbd>T</kbd> |
+| Reload current model | <kbd>F5</kbd> |
+| Toggle full screen / exit full screen | <kbd>F11</kbd> / <kbd>Esc</kbd> |
 | Fit model to view | <kbd>F</kbd> |
 | Toggle ground grid | <kbd>G</kbd> |
 | Choose an orthographic view | View cube or view menu |
@@ -127,7 +144,7 @@ cargo test --workspace --release --locked
 ```
 
 <details>
-<summary>Sample files, GPU regression tests and packaging</summary>
+<summary>Sample files, GPU and CPU regression tests, and packaging</summary>
 
 To include real-world import tests, set `MODEL_PREVIEW_SAMPLE_DIR` to a folder containing `CesiumMan.glb`, `Samba Dancing.fbx`, `LittlestTokyo.glb` and `coffeemat.glb` before running the test command above.
 

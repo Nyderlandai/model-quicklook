@@ -29,7 +29,51 @@ const SERVER: &str =
 
 pub const CACHE_OPTIONS: [u32; 5] = [0, 64, 128, 256, 512];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Browsing {
+    pub preload: bool,
+    pub watch: bool,
+    pub resident: bool,
+    pub peek: bool,
+}
+
+impl Default for Browsing {
+    fn default() -> Self {
+        Self {
+            preload: true,
+            watch: true,
+            resident: false,
+            peek: false,
+        }
+    }
+}
+impl Browsing {
+    fn from_bits(n: u32) -> Self {
+        Self {
+            preload: n & 1 != 0,
+            watch: n & 2 != 0,
+            resident: n & 4 != 0,
+            peek: n & 8 != 0,
+        }
+    }
+    fn bits(self) -> u32 {
+        self.preload as u32
+            | (self.watch as u32) << 1
+            | (self.resident as u32) << 2
+            | (self.peek as u32) << 3
+    }
+    pub fn save(self) -> Result<()> {
+        RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(PREFS)?
+            .0
+            .set_value("Browsing", &self.bits())?;
+        Ok(())
+    }
+}
+
 pub struct Settings {
+    pub gpu_acceleration: bool,
+    pub browsing: Browsing,
     pub language: LanguageChoice,
     pub installed: bool,
     pub thumbnails: bool,
@@ -131,6 +175,19 @@ impl Registry {
         self.user.open_subkey(PREFS).ok()?.get_value(name).ok()
     }
 
+    fn gpu_acceleration(&self) -> bool {
+        // A missing value includes upgrades from releases before the switch.
+        self.preference("GpuAcceleration") != Some(0)
+    }
+
+    fn set_gpu_acceleration(&self, enabled: bool) -> Result<()> {
+        self.user
+            .create_subkey(PREFS)?
+            .0
+            .set_value("GpuAcceleration", &u32::from(enabled))?;
+        Ok(())
+    }
+
     fn read_settings(&self) -> Settings {
         let installed = read(&self.user, SERVER, "").is_some_and(|path| {
             let path = Path::new(&path);
@@ -146,7 +203,12 @@ impl Registry {
             .filter(|ext| read(&self.user, &preview_key(ext), "").as_deref() == Some(THUMBNAIL))
             .count();
         Settings {
+            gpu_acceleration: self.gpu_acceleration(),
             language: self.language(),
+            browsing: self
+                .preference("Browsing")
+                .map(Browsing::from_bits)
+                .unwrap_or_default(),
             installed,
             thumbnails: installed && self.preference("Thumbnails").unwrap_or(1) != 0,
             preview_count,
@@ -397,6 +459,14 @@ pub fn settings() -> Settings {
     Registry::current().read_settings()
 }
 
+pub fn gpu_acceleration() -> bool {
+    Registry::current().gpu_acceleration()
+}
+
+pub fn set_gpu_acceleration(enabled: bool) -> Result<()> {
+    Registry::current().set_gpu_acceleration(enabled)
+}
+
 pub fn configure_installation(install: bool) -> Result<()> {
     let exe = std::env::current_exe()?;
     let registry = Registry::current();
@@ -508,11 +578,43 @@ pub fn refresh_previews(paths: &[PathBuf]) -> Result<usize> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn optional_desktop_features_require_opt_in() {
+        let prefs = Browsing::default();
+        assert!(prefs.preload && prefs.watch);
+        assert!(!prefs.peek && !prefs.resident);
+        for i in 0..16 {
+            assert_eq!(Browsing::from_bits(i).bits(), i);
+        }
+    }
+
     struct TestRoot(String);
     impl Drop for TestRoot {
         fn drop(&mut self) {
             let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
         }
+    }
+
+    #[test]
+    fn gpu_acceleration_defaults_on_and_preserves_explicit_choices() -> Result<()> {
+        let root = TestRoot(format!(
+            r"Software\ModelQuicklookGpuTest-{}",
+            std::process::id()
+        ));
+        let user = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&root.0)?.0;
+        let classes = user.create_subkey(r"Software\Classes")?.0;
+        let registry = Registry { user, classes };
+        assert!(registry.gpu_acceleration());
+        assert!(registry.read_settings().gpu_acceleration);
+        assert_eq!(registry.preference("GpuAcceleration"), None);
+        registry.set_gpu_acceleration(false)?;
+        assert!(!registry.read_settings().gpu_acceleration);
+        assert!(!registry.gpu_acceleration());
+        registry.set_gpu_acceleration(true)?;
+        assert!(registry.gpu_acceleration());
+        assert_eq!(registry.preference("GpuAcceleration"), Some(1));
+        assert_eq!(registry.preference("Browsing"), None);
+        Ok(())
     }
 
     #[test]

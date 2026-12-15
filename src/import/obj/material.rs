@@ -40,7 +40,7 @@ pub(super) fn convert(
                 .context(text().not_found)
                 .and_then(|path| fs::read(path).context(text().invalid_texture))
                 .map(Cow::Owned);
-            add_image(model, reference.name, bytes, resources.cache)
+            add_image(model, reference.name, bytes, resources)
         });
         let mut map = Map::new(image, 0);
         map.scale = reference.scale;
@@ -99,7 +99,7 @@ fn resolve_texture(resources: &Resources<'_>, folder: &Path, name: &str) -> Opti
     let local = Resources {
         folder,
         companions: resources.companions,
-        cache: resources.cache,
+        ..*resources
     };
     let portable = name.replace('\\', "/");
     let path = Path::new(&portable);

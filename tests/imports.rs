@@ -59,6 +59,25 @@ fn write_triangle_with_json(path: &Path, mut json: Vec<u8>) {
 }
 
 #[test]
+fn neighboring_glb_must_be_self_contained() {
+    let glb =
+        std::env::temp_dir().join(format!("model-preview-preload-{}.glb", std::process::id()));
+    write_triangle_glb(&glb, false);
+    let bytes = fs::read(&glb).unwrap();
+    let (mesh, images) = import::staged_neighbor_glb(&bytes).unwrap();
+    assert_eq!(mesh.triangle_count(), 1);
+    assert!(images.is_empty());
+    write_triangle_glb(&glb, true);
+    assert!(import::staged_neighbor_glb(&fs::read(&glb).unwrap()).is_err());
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&gltf::binary::Glb::from_slice(&bytes).unwrap().json).unwrap();
+    json["images"] = serde_json::json!([{"uri":"directory/image.png"}]);
+    write_triangle_with_json(&glb, serde_json::to_vec(&json).unwrap());
+    assert!(import::staged_neighbor_glb(&fs::read(&glb).unwrap()).is_err());
+    fs::remove_file(glb).unwrap();
+}
+
+#[test]
 fn missing_glb_image_keeps_both_material_maps_and_their_sampling() {
     use serde_json::json;
 
@@ -238,6 +257,14 @@ fn real_world_formats_and_animated_joint_matrices() {
         assert_eq!(!model.clips.is_empty(), animated, "{file}");
         if textures {
             assert!(model.textures.iter().any(Option::is_some), "{file}");
+        }
+        if file.ends_with(".glb") {
+            let (neighbor, images) =
+                import::staged_neighbor_glb(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(neighbor.triangle_count(), triangles);
+            assert_eq!(neighbor.clips.len(), model.clips.len());
+            assert!(!images.is_empty() && neighbor.textures.iter().all(Option::is_none));
+            assert_eq!(images.len(), model.textures.iter().flatten().count());
         }
         if file.ends_with(".fbx") {
             assert!(

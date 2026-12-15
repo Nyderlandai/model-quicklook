@@ -88,7 +88,7 @@ fn grid_coverage(p: vec2<f32>) -> f32 {
         let major = grid_coverage(grid_pos / 5.0);
         let fade = 1.0 - smoothstep(1.1, 5.0, distance(point, frame.eye.xyz) / frame.flags.z);
         if t > 0.0 {
-            color = mix(color, frame.grid_color.rgb, max(minor * 0.17, major * 0.33) * fade);
+            color = mix(color, frame.grid_color.rgb, max(minor * 0.092, major * 0.195) * fade);
         }
     }
     return vec4(select(color, srgb_to_linear(color), frame.flags.y > 0.5), 1.0);

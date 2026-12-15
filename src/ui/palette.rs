@@ -35,30 +35,30 @@ impl Palette {
             grid,
         ] = if dark {
             [
-                [29, 31, 38],
+                [28, 31, 38],
                 [38, 41, 49],
-                [55, 60, 71],
+                [51, 57, 69],
                 [237, 242, 247],
                 [178, 185, 200],
                 [48, 53, 64],
                 [78, 86, 102],
                 [255, 181, 174],
-                [48, 53, 65],
-                [22, 25, 33],
+                [54, 62, 78],
+                [18, 21, 29],
                 [112, 127, 150],
             ]
         } else {
             [
                 [251, 252, 254],
                 [255, 255, 255],
-                [211, 218, 229],
+                [220, 226, 234],
                 [26, 37, 48],
                 [73, 91, 107],
                 [228, 236, 244],
                 [156, 173, 190],
                 [144, 38, 31],
-                [239, 244, 249],
-                [218, 228, 238],
+                [248, 250, 253],
+                [220, 229, 240],
                 [111, 134, 155],
             ]
         }
@@ -98,8 +98,20 @@ impl Palette {
 
     pub fn cube_face(&self, shade: f32) -> Color32 {
         let dark = self.appearance.mode == Theme::Dark;
-        let material = mix(self.line, self.dim, if dark { 0.40 } else { 0.14 });
+        let material = mix(self.line, self.accent, if dark { 0.35 } else { 0.20 });
         mix(self.panel, material, if dark { shade } else { 1.0 - shade })
+    }
+
+    pub fn primary_button(&self, hovered: bool) -> (Color32, Color32) {
+        let (fill, ink) = self.play_button(hovered);
+        if contrast(fill, Color32::WHITE) >= 3.6 {
+            (
+                readable(fill, &[Color32::WHITE], false, 4.5),
+                Color32::WHITE,
+            )
+        } else {
+            (fill, ink)
+        }
     }
 
     pub fn play_button(&self, hovered: bool) -> (Color32, Color32) {
@@ -194,6 +206,8 @@ mod tests {
                 for hovered in [false, true] {
                     let (fill, ink) = palette.play_button(hovered);
                     assert!(contrast(fill, ink) >= 4.5);
+                    let (primary, label) = palette.primary_button(hovered);
+                    assert!(contrast(primary, label) >= 4.5);
                 }
             }
         }

@@ -91,7 +91,7 @@ pub fn load(bytes: &[u8], resources: &Resources<'_>) -> Result<Model> {
                 } else {
                     Ok(Cow::Borrowed(embedded))
                 };
-                add_image(&mut model, name, data, resources.cache)
+                add_image(&mut model, name, data, resources)
             });
             let mut output = Map::new(index, 0);
             let wrap = |mode| match mode {

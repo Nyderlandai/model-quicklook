@@ -1,5 +1,9 @@
+mod browse;
+mod chrome;
+mod filmstrip;
 mod loader;
 mod palette;
+mod read_ahead;
 #[cfg(windows)]
 mod settings;
 mod style;
@@ -24,6 +28,7 @@ use glam::Vec2 as Motion;
 
 use crate::appearance::ThemeMonitor;
 use crate::render::{DisplayMode, Frame as ViewFrame, Renderer, Upload, ViewportCallback};
+pub use loader::Startup;
 use loader::{ImageRequest, Loader, Report, Request};
 use model_preview::{
     camera::{Camera, View},
@@ -41,9 +46,10 @@ const IMAGE_EXTENSIONS: &[&str] = &[
 
 struct Active {
     id: u64,
+    warmed: bool,
+    deferred: usize,
     model: Model,
     name: String,
-    format: String,
     triangles: usize,
     textures: usize,
     parse_ms: u128,
@@ -59,8 +65,20 @@ pub struct App {
     device: egui_wgpu::RenderState,
     upload: Upload,
     loader: Loader,
+    browser: browse::Browser,
+    strip: filmstrip::Strip,
+    warmed_for: Option<(u64, usize)>,
+    fullscreen: bool,
     #[cfg(windows)]
     settings: settings::SettingsPanel,
+    #[cfg(windows)]
+    desktop: Option<crate::desktop::Desktop>,
+    #[cfg(windows)]
+    applied: Option<crate::shell::Browsing>,
+    preload: bool,
+    peeking: bool,
+    hidden: bool,
+    quitting: bool,
     serial: u64,
     active: Option<Active>,
     pose: Pose,
@@ -79,17 +97,23 @@ pub struct App {
     capture_sent: bool,
     start_at: f32,
     process_started: Instant,
+    launch_started: Option<Instant>,
 }
 
 impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        paths: Vec<PathBuf>,
+        mut startup: Startup,
         capture: Option<PathBuf>,
         start_at: f32,
         process_started: Instant,
+        #[cfg(windows)] mut desktop: Option<crate::desktop::Desktop>,
+        #[cfg(windows)] gpu_acceleration: bool,
     ) -> Result<Self> {
-        style::install(&cc.egui_ctx);
+        #[cfg(windows)]
+        if let Some(instance) = &mut desktop {
+            instance.attach(cc);
+        }
         let mut theme = ThemeMonitor::new(&cc.egui_ctx);
         let capture_theme = capture.as_ref().and_then(|_| {
             match std::env::var("MODEL_PREVIEW_CAPTURE_THEME").as_deref() {
@@ -105,19 +129,25 @@ impl App {
         let device = cc.wgpu_render_state.clone().context(text().gpu_error)?;
         let (renderer, upload) = Renderer::new(&device);
         device.renderer.write().callback_resources.insert(renderer);
-        let loader = Loader::start(upload.clone(), cc.egui_ctx.clone())?;
+        let loader = Loader::start(upload.clone(), cc.egui_ctx.clone(), &mut startup)?;
+        let paths = startup.paths;
         #[cfg(windows)]
         let settings = settings::SettingsPanel::new(
             &loader.cache,
+            device.adapter.get_info(),
+            gpu_acceleration,
             capture.is_some()
                 && std::env::var("MODEL_PREVIEW_CAPTURE_PANEL").as_deref() == Ok("settings"),
         );
-        let capture_mode = if capture.is_some()
-            && std::env::var("MODEL_PREVIEW_CAPTURE_MODE").as_deref() == Ok("overlay")
+        let capture_mode = match capture
+            .as_ref()
+            .and_then(|_| std::env::var("MODEL_PREVIEW_CAPTURE_MODE").ok())
+            .as_deref()
         {
-            DisplayMode::Overlay
-        } else {
-            DisplayMode::Material
+            Some("overlay") => DisplayMode::Overlay,
+            Some("solid") => DisplayMode::Solid,
+            Some("wire") => DisplayMode::Wire,
+            _ => DisplayMode::Material,
         };
         let capture_relinks = capture
             .as_ref()
@@ -135,8 +165,24 @@ impl App {
             device,
             upload,
             loader,
+            browser: browse::Browser::new(cc.egui_ctx.clone())?,
+            strip: filmstrip::Strip::new(
+                cc.egui_ctx.clone(),
+                capture.is_some()
+                    && std::env::var("MODEL_PREVIEW_CAPTURE_PANEL").as_deref() == Ok("strip"),
+            )?,
+            warmed_for: None,
+            fullscreen: false,
             #[cfg(windows)]
             settings,
+            #[cfg(windows)]
+            desktop,
+            #[cfg(windows)]
+            applied: None,
+            preload: true,
+            peeking: false,
+            hidden: false,
+            quitting: false,
             serial: 0,
             active: None,
             pose: Pose::default(),
@@ -155,11 +201,91 @@ impl App {
             capture_sent: false,
             start_at,
             process_started,
+            launch_started: (!paths.is_empty()).then_some(process_started),
         };
+        #[cfg(windows)]
+        app.sync_options();
         if !paths.is_empty() {
             app.open(paths);
+            app.launch_started = None;
         }
+        // Load the Windows fallback font while the loader uploads the first mesh.
+        style::install(&cc.egui_ctx);
         Ok(app)
+    }
+
+    #[cfg(windows)]
+    fn sync_options(&mut self) {
+        let prefs = self.settings.state.browsing;
+        if self.applied == Some(prefs) {
+            return;
+        }
+        self.applied = Some(prefs);
+        self.browser
+            .set_watch(self.capture.is_none() && prefs.watch);
+        self.preload = prefs.preload;
+        self.warmed_for = None;
+        if !self.preload {
+            self.loader.ahead.warm(Vec::new());
+        }
+        if let Some(desktop) = self.desktop.as_mut() {
+            desktop.set_peek(prefs.peek);
+            if !desktop.set_resident(prefs.resident) {
+                self.notice = Some((true, text().tray_error.into()));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn commands(&mut self, ctx: &Context) {
+        use crate::desktop::Command;
+        while let Some(command) = self.desktop.as_ref().and_then(|desktop| desktop.next()) {
+            self.hidden = false;
+            self.peeking = matches!(command, Command::Preview(_));
+            self.settings.open = false;
+            self.missing_open = false;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            match command {
+                Command::Open(paths) => {
+                    if !paths.is_empty() {
+                        self.open(paths);
+                    }
+                }
+                Command::Preview(path) => self.open(vec![path]),
+                Command::Exit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+            }
+        }
+        if !self.quitting
+            && ctx.input(|i| i.viewport().close_requested())
+            && self.desktop.as_ref().is_some_and(|d| d.resident())
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.dismiss(ctx);
+        }
+    }
+
+    fn dismiss(&mut self, ctx: &Context) {
+        #[cfg(windows)]
+        if self.desktop.as_ref().is_some_and(|d| d.resident()) {
+            self.hidden = true;
+            self.playback.playing = false;
+            self.peeking = false;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            return;
+        }
+        if self.peeking {
+            self.peeking = false;
+            self.playback.playing = false;
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        } else {
+            self.quitting = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
     }
 
     fn refresh_appearance(&mut self, ctx: &Context) {
@@ -172,21 +298,42 @@ impl App {
     }
 
     fn open(&mut self, paths: Vec<PathBuf>) {
-        let Some(path) = paths.iter().find(|path| import::is_model(path)).cloned() else {
+        if !self.browser.open(
+            paths,
+            self.capture.is_none() || std::env::var_os("MODEL_PREVIEW_CAPTURE_FOLDER").is_some(),
+        ) {
             self.notice = Some((
                 true,
                 format!("{}   {}", text().supported, import::FORMAT_LIST),
             ));
             return;
+        }
+        self.strip.reset();
+        // A second double-click may hit either neighbour of the current scene.
+        // Let the loader consume it before the next scan retires the old entries.
+        self.load_current(false, false);
+    }
+
+    fn load_current(&mut self, keep: bool, force: bool) {
+        let Some(path) = self.browser.path().map(PathBuf::from) else {
+            return;
         };
+        if force {
+            self.strip.reset();
+        }
         self.serial = self.serial.wrapping_add(1);
         self.loading = true;
-        self.notice = Some((false, format!("{} {}…", text().read, file_name(&path))));
+        self.notice = None;
+        self.missing_open = false;
+        self.image_busy = None;
+        self.warmed_for = None;
         let request = Request {
             id: self.serial,
             path,
-            companions: paths,
-            started: Instant::now(),
+            companions: self.browser.companions.clone(),
+            started: self.launch_started.take().unwrap_or_else(Instant::now),
+            keep,
+            force,
         };
         if !self.loader.open(request) {
             self.loading = false;
@@ -209,29 +356,59 @@ impl App {
         }
     }
 
-    fn incoming(&mut self) {
+    fn incoming(&mut self, ctx: &Context) {
+        let budget = Instant::now();
         while let Some(report) = self.loader.next() {
             let (request, result) = match report {
                 Report::Model(request, result) => (request, result),
+                Report::Texture(id, index, name, result) => {
+                    if let Some(active) = self
+                        .active
+                        .as_mut()
+                        .filter(|a| a.id == id && id == self.serial)
+                    {
+                        active.deferred = active.deferred.saturating_sub(1);
+                        match result {
+                            Ok(image) => {
+                                self.device
+                                    .renderer
+                                    .write()
+                                    .callback_resources
+                                    .get_mut::<Renderer>()
+                                    .unwrap()
+                                    .model
+                                    .as_mut()
+                                    .unwrap()
+                                    .replace_image(&self.upload, &active.model, index, image);
+                                active.textures += 1;
+                            }
+                            Err(e) => active.model.missing_textures.push(
+                                model_preview::model::MissingTexture {
+                                    image: index,
+                                    name,
+                                    problem: format!("{}  {e:#}", text().invalid_texture),
+                                },
+                            ),
+                        }
+                    }
+                    if budget.elapsed() >= Duration::from_millis(3) {
+                        ctx.request_repaint();
+                        break;
+                    }
+                    continue;
+                }
                 Report::Image(request, result) => {
                     self.image_loaded(request, result);
                     continue;
                 }
             };
-            if request.id != self.serial {
+            if request.id != self.serial || (self.browser.pending() && !self.browser.scanning()) {
                 continue;
             }
             self.loading = false;
             let name = file_name(&request.path);
             match result {
                 Ok(opened) => {
-                    let format = format_label(
-                        &request
-                            .path
-                            .extension()
-                            .unwrap_or_default()
-                            .to_string_lossy(),
-                    );
                     self.notice = opened.model.warnings.first().map(|first| {
                         let more = opened.model.warnings.len() - 1;
                         (
@@ -245,9 +422,10 @@ impl App {
                     });
                     let active = Active {
                         id: request.id,
+                        deferred: opened.deferred,
+                        warmed: opened.warmed,
                         model: opened.model,
                         name,
-                        format,
                         triangles: opened.triangles,
                         textures: opened.textures,
                         parse_ms: opened.parse_ms,
@@ -255,6 +433,8 @@ impl App {
                         paint_time: Arc::new(AtomicU64::new(0)),
                         sampled: None,
                     };
+                    let staged = active.deferred != 0;
+                    let first = self.active.is_none();
                     self.active = Some(active);
                     self.missing_open = false;
                     self.playback.select(0);
@@ -267,7 +447,19 @@ impl App {
                         .get_mut::<Renderer>()
                         .unwrap()
                         .model = Some(opened.gpu);
-                    self.fit();
+                    if !request.keep || first {
+                        self.camera = Camera::default();
+                        self.fit();
+                    } else {
+                        // Keep the same transform even if the animation bar changes height.
+                        self.auto_fit = false;
+                    }
+                    // Always give the mesh a frame, even if multiple texture reports
+                    // queued while this window was waiting for a redraw.
+                    if staged {
+                        ctx.request_repaint();
+                        break;
+                    }
                 }
                 Err(error) => {
                     let message = format!("{} {name}\n{}", text().open_error, model_error(&error));
@@ -276,6 +468,19 @@ impl App {
                             path.with_extension("error.txt"),
                             format!("{message}\n{error:#}"),
                         );
+                    }
+                    if !request.force {
+                        self.active = None;
+                        self.playback.playing = false;
+                        self.device
+                            .renderer
+                            .write()
+                            .callback_resources
+                            .get_mut::<Renderer>()
+                            .unwrap()
+                            .model = None;
+                    } else if let Some(active) = self.active.as_mut() {
+                        active.deferred = 0;
                     }
                     self.notice = Some((true, message));
                 }
@@ -341,7 +546,71 @@ impl App {
         if ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::O)) {
             self.dialog();
         }
+        if Popup::is_any_open(ctx) {
+            return;
+        }
+        if self.peeking && ctx.input(|i| i.key_pressed(Key::Space)) {
+            self.dismiss(ctx);
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.missing_open {
+                self.missing_open = false;
+            } else if self.fullscreen {
+                self.toggle_fullscreen(ctx);
+            } else if self.strip.pinned && !self.peeking {
+                self.strip.pinned = false;
+            } else {
+                self.dismiss(ctx);
+            }
+            return;
+        }
+        if self.missing_open {
+            return;
+        }
+        let (delta, keep) = ctx.input(|i| {
+            let last = i
+                .events
+                .iter()
+                .filter_map(|ev| match ev {
+                    Event::Key {
+                        key: Key::ArrowLeft,
+                        pressed: true,
+                        ..
+                    } => Some(-1),
+                    Event::Key {
+                        key: Key::ArrowRight,
+                        pressed: true,
+                        ..
+                    } => Some(1),
+                    Event::PointerButton {
+                        button: PointerButton::Extra1,
+                        pressed: true,
+                        ..
+                    } => Some(-1),
+                    Event::PointerButton {
+                        button: PointerButton::Extra2,
+                        pressed: true,
+                        ..
+                    } => Some(1),
+                    _ => None,
+                })
+                .sum::<isize>();
+            (last, i.modifiers.ctrl)
+        });
+        if delta != 0 {
+            self.browser.step(delta, keep);
+        }
         let pressed = |key| ctx.input(|input| input.key_pressed(key));
+        if pressed(Key::T) && self.browser.files.len() > 1 {
+            self.strip.pinned = !self.strip.pinned;
+        }
+        if pressed(Key::F11) {
+            self.toggle_fullscreen(ctx);
+        }
+        if pressed(Key::F5) {
+            self.load_current(true, true);
+        }
         if pressed(Key::Num1) {
             self.mode = DisplayMode::Material;
         }
@@ -368,168 +637,9 @@ impl App {
         }
     }
 
-    fn toolbar(&mut self, ctx: &Context) {
-        TopBottomPanel::top("header")
-            .exact_height(58.0)
-            .frame(style::panel(&self.palette, 14, 0))
-            .show(ctx, |ui| {
-                let rect = ui.max_rect();
-                let middley = rect.center().y;
-                let open =
-                    Rect::from_min_size(pos2(rect.left(), middley - 18.0), vec2(130.0, 36.0));
-                if self
-                    .palette
-                    .button_at(ui, "open", open, Some(Icon::Open), text().open, false, true)
-                    .on_hover_text(text().open_tip)
-                    .clicked()
-                {
-                    self.dialog();
-                }
-
-                let mut available_right = rect.right();
-                #[cfg(windows)]
-                {
-                    let gear = Rect::from_min_size(
-                        pos2(available_right - 36.0, middley - 18.0),
-                        Vec2::splat(36.0),
-                    );
-                    if self
-                        .palette
-                        .button_at(
-                            ui,
-                            "settings",
-                            gear,
-                            Some(Icon::Settings),
-                            "",
-                            self.settings.open,
-                            true,
-                        )
-                        .on_hover_text(text().settings_tip)
-                        .clicked()
-                    {
-                        self.settings.open(&self.loader.cache);
-                    }
-                    available_right = gear.left() - 9.0;
-                }
-                if let Some(active) = &self.active {
-                    let missing = active.model.missing_textures.len();
-                    if missing > 0 {
-                        let repair = Rect::from_min_size(
-                            Pos2::new(available_right - 132.0, middley - 18.0),
-                            vec2(132.0, 36.0),
-                        );
-                        if self
-                            .palette
-                            .button_at(
-                                ui,
-                                "missing-textures",
-                                repair,
-                                None,
-                                &format!("{} ({missing})", text().relink),
-                                self.missing_open,
-                                !self.loading,
-                            )
-                            .clicked()
-                        {
-                            self.missing_open = !self.missing_open;
-                        }
-                        available_right = repair.left() - 8.0;
-                    }
-                    let name_width = ui
-                        .painter()
-                        .layout_no_wrap(
-                            active.name.clone(),
-                            FontId::proportional(14.0),
-                            self.palette.text,
-                        )
-                        .size()
-                        .x;
-                    let available_left = open.right() + 8.0;
-                    let width = (name_width + 62.0)
-                        .min((available_right - available_left).clamp(0.0, 460.0));
-                    let mut center = rect.center();
-                    center.x = center
-                        .x
-                        .max(available_left + width / 2.0)
-                        .min(available_right - width / 2.0);
-                    let file_rect = Rect::from_center_size(center, vec2(width, 32.0));
-                    let badge = Rect::from_center_size(
-                        file_rect.left_center() + vec2(23.0, 0.0),
-                        vec2(46.0, 24.0),
-                    );
-                    ui.painter().rect_filled(badge, 6, self.palette.active);
-                    ui.painter().text(
-                        badge.center(),
-                        Align2::CENTER_CENTER,
-                        &active.format,
-                        FontId::proportional(13.0),
-                        self.palette.accent,
-                    );
-                    let name = Rect::from_min_max(file_rect.min + vec2(55.0, 0.0), file_rect.max);
-                    ui.scope_builder(
-                        UiBuilder::new()
-                            .max_rect(name)
-                            .layout(Layout::left_to_right(Align::Center)),
-                        |ui| {
-                            ui.add(
-                                Label::new(
-                                    RichText::new(&active.name)
-                                        .color(self.palette.text)
-                                        .size(14.0),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(&active.name);
-                        },
-                    );
-                }
-            });
-    }
-
-    fn status(&self, ctx: &Context) {
-        TopBottomPanel::bottom("status")
-            .exact_height(33.0)
-            .frame(style::panel(&self.palette, 16, 0))
-            .show(ctx, |ui| {
-                let rect = ui.max_rect();
-                let status = if let Some(active) = &self.active {
-                    let sample = active.paint_time.load(Ordering::Relaxed);
-                    let timing = if sample > 0 && rect.width() >= 695.0 {
-                        format!("     {} {:.0} ms", text().frame, sample as f64 / 1000.0)
-                    } else {
-                        String::new()
-                    };
-                    format!(
-                        "{} {}     {} {}     {} {}{timing}",
-                        text().meshes,
-                        style::grouped(active.model.meshes.len()),
-                        text().triangles,
-                        style::grouped(active.triangles),
-                        text().tex_count,
-                        active.textures
-                    )
-                } else if self.loading {
-                    text().loading.to_owned()
-                } else {
-                    text().open_shortcut.to_owned()
-                };
-                let left = ui.painter().text(
-                    rect.left_center(),
-                    Align2::LEFT_CENTER,
-                    status,
-                    FontId::proportional(12.5),
-                    self.palette.dim,
-                );
-                if rect.right() - left.right() > 352.0 {
-                    ui.painter().text(
-                        rect.right_center(),
-                        Align2::RIGHT_CENTER,
-                        text().navigation,
-                        FontId::proportional(12.5),
-                        self.palette.dim,
-                    );
-                }
-            });
+    fn toggle_fullscreen(&mut self, ctx: &Context) {
+        self.fullscreen = !self.fullscreen;
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
     }
 
     fn animation_bar(&mut self, ctx: &Context) {
@@ -541,7 +651,7 @@ impl App {
             return;
         }
         TopBottomPanel::bottom("animation")
-            .exact_height(64.0)
+            .exact_height(56.0)
             .frame(style::panel(&self.palette, 14, 0))
             .show(ctx, |ui| {
                 let duration = self.duration();
@@ -695,20 +805,36 @@ impl App {
             });
     }
 
-    fn tools(&mut self, ctx: &Context) {
-        SidePanel::left("tools")
-            .exact_width(if Language::current() == Language::Japanese {
-                88.0
-            } else {
-                76.0
-            })
-            .resizable(false)
-            .frame(style::panel(&self.palette, 8, 9))
-            .show(ctx, |ui| {
-                let tool_height =
-                    ((ui.available_height() - 18.0 - 8.0 * ui.spacing().item_spacing.y) / 6.0)
-                        .clamp(35.0, 58.0);
-                ui.spacing_mut().interact_size.y = tool_height;
+    fn rail(&self, rect: Rect) -> (Rect, f32) {
+        let h = ((rect.height() - 141.) / 6.).clamp(26., 56.).floor();
+        let width = if h < 46. {
+            50.
+        } else if Language::current() == Language::Japanese {
+            86.
+        } else {
+            74.
+        };
+        let inner_h = 6. * h + 40.;
+        (
+            Rect::from_center_size(
+                rect.left_center() + vec2(16. + width / 2., 6.),
+                vec2(width, inner_h),
+            ),
+            h,
+        )
+    }
+
+    fn tools(&mut self, ui: &mut Ui, rect: Rect) {
+        let (rail, h) = self.rail(rect);
+        style::surface(ui.painter(), rail, &self.palette, 16);
+        ui.interact(rail, ui.id().with("rail"), Sense::click_and_drag());
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(rail.shrink(7.))
+                .layout(Layout::top_down(Align::Center)),
+            |ui| {
+                ui.spacing_mut().interact_size.y = h;
+                ui.spacing_mut().item_spacing.y = 3.;
                 for (mode, icon, label, hotkey) in [
                     (
                         DisplayMode::Material,
@@ -739,9 +865,13 @@ impl App {
                         self.mode = mode;
                     }
                 }
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
+                let (divider, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 8.), Sense::hover());
+                ui.painter().hline(
+                    divider.left() + 6.0..=divider.right() - 6.,
+                    divider.center().y,
+                    Stroke::new(1., self.palette.line),
+                );
                 if self
                     .palette
                     .tool(ui, text().grid, Icon::Grid, self.grid, true)
@@ -758,7 +888,8 @@ impl App {
                 {
                     self.fit();
                 }
-            });
+            },
+        );
     }
 
     fn viewport(&mut self, ctx: &Context) {
@@ -773,6 +904,21 @@ impl App {
                         self.fit();
                     }
                 }
+                let strip = if !self.fullscreen && self.active.is_some() {
+                    self.strip.layout(ui, rect, self.browser.files.len())
+                } else {
+                    None
+                };
+                let reserved = strip
+                    .filter(|_| self.strip.pinned)
+                    .map_or(0., |r| rect.bottom() - r.top());
+                let over_controls = !self.fullscreen
+                    && ctx.input(|i| {
+                        i.pointer.hover_pos().is_some_and(|pos| {
+                            self.rail(rect).0.contains(pos)
+                                || strip.is_some_and(|r| r.contains(pos))
+                        })
+                    });
                 let canvas = ui.interact(rect, ui.id().with("canvas"), Sense::drag());
                 let delta = canvas.drag_delta();
                 if delta != Vec2::ZERO {
@@ -782,12 +928,14 @@ impl App {
                     } else if canvas.dragged_by(PointerButton::Secondary)
                         || canvas.dragged_by(PointerButton::Middle)
                     {
-                        self.camera
-                            .pan(Motion::new(delta.x, delta.y), rect.height());
+                        self.camera.pan(
+                            Motion::new(delta.x, delta.y),
+                            (rect.height() - reserved).max(1.),
+                        );
                         self.auto_fit = false;
                     }
                 }
-                if canvas.hovered() {
+                if canvas.hovered() && !over_controls {
                     let zoom = ctx.input(|input| input.smooth_scroll_delta.y);
                     if zoom.abs() > 0.001 {
                         self.camera.zoom(zoom);
@@ -815,31 +963,79 @@ impl App {
                         self.grid,
                         self.device.target_format.is_srgb(),
                         &self.palette.viewport,
-                    ),
+                    )
+                    .reserve_bottom(reserved / rect.height().max(1.)),
                     mode: self.mode,
                     first_frame,
                 };
                 ui.painter()
                     .add(egui_wgpu::Callback::new_paint_callback(rect, draw));
 
-                self.palette.view_badge(
-                    ui.painter(),
-                    rect.left_top() + vec2(14.0, 13.0),
-                    self.camera.view.label(),
-                );
-                if let Some(selected) = self.palette.orientation(ui, rect, &self.camera) {
-                    self.view(selected);
-                    ctx.request_repaint();
+                if self.fullscreen
+                    && ctx.input(|i| {
+                        i.pointer
+                            .hover_pos()
+                            .is_some_and(|pt| pt.y < rect.top() + 56. && pt.x > rect.right() - 78.)
+                    })
+                {
+                    let button =
+                        Rect::from_min_size(rect.right_top() + vec2(-54., 12.), Vec2::splat(38.));
+                    style::surface(ui.painter(), button, &self.palette, 10);
+                    if self
+                        .palette
+                        .button_at(
+                            ui,
+                            "leave-full",
+                            button,
+                            Some(Icon::ExitFullscreen),
+                            "",
+                            false,
+                            true,
+                        )
+                        .on_hover_text(text().leave_full)
+                        .clicked()
+                    {
+                        self.toggle_fullscreen(ctx);
+                    }
+                } else if !self.fullscreen {
+                    self.tools(ui, rect);
+                    if let Some(selected) = self.palette.orientation(ui, rect, &self.camera) {
+                        self.view(selected);
+                        ctx.request_repaint();
+                    }
+                    if let Some(strip) = strip {
+                        self.strip
+                            .paint(ui, strip, &self.palette, &mut self.browser);
+                    }
                 }
                 if self.active.is_none() && !self.loading && self.palette.empty(ui, rect).clicked()
                 {
                     self.dialog();
                 }
 
+                if self.loading || self.browser.pending() {
+                    let width = rect.width() * 0.31;
+                    let t = ctx.input(|i| i.time as f32);
+                    let x = rect.left() + (rect.width() - width) * (0.5 + 0.5 * (t * 5.).sin());
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(pos2(x, rect.top()), vec2(width, 2.)),
+                        1,
+                        self.palette.accent,
+                    );
+                    ctx.request_repaint_after(Duration::from_millis(25));
+                }
                 if let Some((error, message)) = &self.notice {
-                    let pos = rect.left_bottom() + vec2(18.0, -17.0);
-                    self.palette
-                        .notice(ui.painter(), pos, message, *error, rect.width() - 30.0);
+                    let pos = pos2(
+                        rect.left() + if self.fullscreen { 18. } else { 114. },
+                        strip.map_or(rect.bottom(), |r| r.top()) - 18.,
+                    );
+                    self.palette.notice(
+                        ui.painter(),
+                        pos,
+                        message,
+                        *error,
+                        rect.right() - pos.x - 18.0,
+                    );
                 }
                 if ctx.input(|input| !input.raw.hovered_files.is_empty()) {
                     self.palette.drop_hint(ui.painter(), rect);
@@ -851,7 +1047,13 @@ impl App {
         let Some(path) = &self.capture else {
             return;
         };
-        if self.loading || self.image_busy.is_some() {
+        if self.browser.scanning()
+            || self.browser.pending()
+            || !self.strip.ready()
+            || self.loading
+            || self.image_busy.is_some()
+            || self.active.as_ref().is_some_and(|a| a.deferred != 0)
+        {
             return;
         }
         if self.active.is_none() && self.notice.as_ref().is_some_and(|(error, _)| *error) {
@@ -912,6 +1114,11 @@ impl App {
                 let adapter = self.device.adapter.get_info();
                 let diagnostics = serde_json::json!({
                     "name": active.name,
+                    "warmed":active.warmed,
+                    "thumbnails":self.strip.rendered(),
+                    "startup_to_frame_ms": active.started.saturating_duration_since(self.process_started).as_secs_f64()*1000.+sample as f64/1000.,
+                    "position":self.browser.index+1,
+                    "files":self.browser.files.len(),
                     "language": model_preview::i18n::Language::current().code(),
                     "meshes": active.model.meshes.len(),
                     "triangles": active.triangles,
@@ -926,6 +1133,9 @@ impl App {
                     "first_frame_ms": sample as f64 / 1000.0,
                     "capture_from_start_ms": self.process_started.elapsed().as_millis(),
                     "gpu": adapter.name,
+                    "device_type":format!("{:?}",adapter.device_type),
+                    "software":adapter.device_type==wgpu::DeviceType::Cpu,
+                    "samples":crate::render::samples(adapter.device_type==wgpu::DeviceType::Cpu),
                     "backend": format!("{:?}", adapter.backend),
                     "native_wire": self.device.device.features().contains(wgpu::Features::POLYGON_MODE_LINE),
                     "warnings": active.model.warnings,
@@ -941,8 +1151,16 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(windows)]
+        {
+            self.commands(ctx);
+            self.sync_options();
+        }
+        if self.quitting || self.hidden {
+            return;
+        }
         self.refresh_appearance(ctx);
-        self.incoming();
+        self.incoming(ctx);
         let files: Vec<_> = ctx.input(|input| {
             input
                 .raw
@@ -955,25 +1173,46 @@ impl eframe::App for App {
             self.open(files);
         }
         self.keyboard(ctx);
+        if let Some((keep, force)) = self.browser.poll(ctx) {
+            self.load_current(keep, force);
+        }
+        if self.preload
+            && !self.loading
+            && !self.browser.pending()
+            && !self.browser.scanning()
+            && self.browser.path().is_some()
+        {
+            let key = (self.serial, self.browser.files.len());
+            if self.warmed_for != Some(key) {
+                self.warmed_for = Some(key);
+                self.loader.ahead.warm(self.browser.neighbors());
+            }
+        }
         if self.playback.playing {
             let delta = ctx.input(|input| input.stable_dt.min(0.1));
             self.playback.advance(delta, self.duration());
         }
-        self.toolbar(ctx);
-        if ctx.content_rect().height() >= 465.0
-            || self
-                .active
-                .as_ref()
-                .is_none_or(|a| a.model.clips.is_empty())
+        if !self.fullscreen {
+            self.toolbar(ctx);
+        }
+        if !self.fullscreen
+            && (ctx.content_rect().height() >= 465.0
+                || self
+                    .active
+                    .as_ref()
+                    .is_none_or(|a| a.model.clips.is_empty()))
         {
             self.status(ctx);
         }
-        self.animation_bar(ctx);
-        self.tools(ctx);
+        if !self.fullscreen {
+            self.animation_bar(ctx);
+        }
         self.viewport(ctx);
         self.texture_window(ctx);
         #[cfg(windows)]
         self.settings.show(ctx, &self.palette, &self.loader.cache);
+        #[cfg(windows)]
+        self.sync_options();
         self.screenshot(ctx);
         if self.playback.playing {
             ctx.request_repaint();

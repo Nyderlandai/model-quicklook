@@ -1,6 +1,6 @@
 [package]
 name = "model-preview-thumbnail"
-version = "1.5.0"
+version = "1.6.2"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
@@ -10,10 +10,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-anyhow = "1"
-glam = "0.31"
 model-preview = { path = "..", default-features = false }
-ufbx = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [

@@ -13,6 +13,7 @@ mod threemf;
 
 use std::{
     borrow::Cow,
+    cell::RefCell,
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -49,7 +50,71 @@ pub fn load(path: &Path, companions: &[PathBuf]) -> Result<Model> {
 
 pub fn load_with_cache(path: &Path, companions: &[PathBuf], cache: &TextureCache) -> Result<Model> {
     let file = fs::read(path).context(text().file_read)?;
+    import_bytes(path, companions, cache, &file, None, false)
+}
+
+/// Encoded image held until the mesh has been sent to the GPU.
+pub struct PendingImage {
+    pub index: usize,
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+pub fn staged(
+    path: &Path,
+    companions: &[PathBuf],
+    cache: &TextureCache,
+    file: &[u8],
+) -> Result<(Model, Vec<PendingImage>)> {
+    staged_impl(path, companions, cache, file, false)
+}
+
+/// Try decoding a neighbouring GLB with the thumbnail resource limits.
+/// URI references are rejected so background work only reads the supplied bytes.
+pub fn staged_neighbor_glb(file: &[u8]) -> Result<(Model, Vec<PendingImage>)> {
+    ensure!(file.starts_with(b"glTF"), "Not a binary glTF file");
+    staged_impl(
+        Path::new("neighbor.glb"),
+        &[],
+        &TextureCache::default(),
+        file,
+        true,
+    )
+}
+
+fn staged_impl(
+    path: &Path,
+    companions: &[PathBuf],
+    cache: &TextureCache,
+    file: &[u8],
+    embedded: bool,
+) -> Result<(Model, Vec<PendingImage>)> {
+    let pending = RefCell::new(Vec::new());
+    let model = import_bytes(path, companions, cache, file, Some(&pending), embedded)?;
+    let mut pending = pending.into_inner();
+    if !pending.is_empty() {
+        let mut used = vec![false; model.textures.len()];
+        for mesh in &model.meshes {
+            for map in model.materials[mesh.material].maps.iter().flatten() {
+                used[map.image] = true;
+            }
+        }
+        pending.retain(|image| used[image.index]);
+    }
+    Ok((model, pending))
+}
+
+fn import_bytes(
+    path: &Path,
+    companions: &[PathBuf],
+    cache: &TextureCache,
+    file: &[u8],
+    pending: Option<&RefCell<Vec<PendingImage>>>,
+    embedded: bool,
+) -> Result<Model> {
     let resources = Resources {
+        embedded,
+        pending,
         folder: path.parent().unwrap_or(Path::new(".")),
         companions,
         cache,
@@ -59,15 +124,15 @@ pub fn load_with_cache(path: &Path, companions: &[PathBuf], cache: &TextureCache
         .to_ascii_lowercase()
         .as_str()
     {
-        "glb" | "gltf" => glb::load(&file, Some(&resources))?,
-        "fbx" => fbx::load(&file, &resources)?,
-        "obj" => obj::load(&file, &resources)?,
-        "stl" => stl::load(&file, false)?,
-        "ply" => ply::load(&file, false)?,
-        "3mf" => threemf::load(&file, false)?,
-        "dae" => collada::load(&file, Some(&resources))?,
-        "3ds" => studio::load(&file, Some(&resources))?,
-        "off" => off::load(&file, false)?,
+        "glb" | "gltf" => glb::load(file, Some(&resources))?,
+        "fbx" => fbx::load(file, &resources)?,
+        "obj" => obj::load(file, &resources)?,
+        "stl" => stl::load(file, false)?,
+        "ply" => ply::load(file, false)?,
+        "3mf" => threemf::load(file, false)?,
+        "dae" => collada::load(file, Some(&resources))?,
+        "3ds" => studio::load(file, Some(&resources))?,
+        "off" => off::load(file, false)?,
         _ => bail!("支持的模型格式为 {FORMAT_LIST}"),
     };
     result.finish()?;
@@ -152,10 +217,16 @@ pub(super) struct Resources<'a> {
     folder: &'a Path,
     companions: &'a [PathBuf],
     cache: &'a TextureCache,
+    pending: Option<&'a RefCell<Vec<PendingImage>>>,
+    embedded: bool,
 }
 
 impl Resources<'_> {
     fn read_uri(&self, uri: &str) -> Result<Vec<u8>> {
+        ensure!(
+            !self.embedded,
+            "External data not available during preloading"
+        );
         if let Some(data) = uri.strip_prefix("data:") {
             let (mime, data) = data.split_once(',').context("无效的内嵌数据")?;
             if mime.ends_with(";base64") {
@@ -248,10 +319,21 @@ fn add_image(
     model: &mut Model,
     name: &str,
     data: Result<Cow<'_, [u8]>>,
-    cache: &TextureCache,
+    resources: &Resources<'_>,
 ) -> usize {
     let image = model.textures.len();
-    let texture = match data.and_then(|bytes| cache.load(&bytes, name)) {
+    if let Some(pending) = resources.pending
+        && let Ok(bytes) = data
+    {
+        model.textures.push(None);
+        pending.borrow_mut().push(PendingImage {
+            index: image,
+            name: name.to_owned(),
+            bytes: bytes.into_owned(),
+        });
+        return image;
+    }
+    let texture = match data.and_then(|bytes| resources.cache.load(&bytes, name)) {
         Ok(texture) => Some(texture),
         Err(error) => {
             model.missing_textures.push(MissingTexture {

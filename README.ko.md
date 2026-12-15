@@ -4,7 +4,15 @@
 
 Windows에서 3D 모델을 빠르게 확인할 수 있는 뷰어입니다. 파일 탐색기에서 미리 보기로 모델을 찾고 창에 끌어 놓아 메시와 재질을 확인하세요.
 
-**Windows 10 / 11 x64**　·　[설치 버전](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.5.0/Model-Quicklook-1.5.0-Setup-x64.exe)　·　[포터블 버전](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.5.0/Model-Quicklook-1.5.0-Portable-x64.exe)　·　[SHA-256](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.5.0/SHA256SUMS.txt)
+**Windows 10 / 11 x64**　·　[설치 버전](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.6.2/Model-Quicklook-1.6.2-Setup-x64.exe)　·　[포터블 버전](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.6.2/Model-Quicklook-1.6.2-Portable-x64.exe)　·　[SHA-256](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.6.2/SHA256SUMS.txt)
+
+## 1.6.2의 새로운 기능
+
+- **폴더 탐색**　파일 하나를 열고 ← / →로 이전 모델과 다음 모델을 확인하세요. 여러 파일을 선택하면 선택한 모델만 탐색합니다. Ctrl을 누른 채 전환하면 시점을 유지할 수 있습니다.
+- **미리 보기 목록**　화면 아래쪽 가장자리에 마우스 포인터를 가져가면 목록이 나타납니다. T로 목록을 고정하고 F11로 전체 화면을 전환하세요.
+- **빠른 로딩**　그래픽 장치를 초기화하는 동안 모델을 분석하고 메시부터 표시합니다. 이전 및 다음 모델 미리 불러오기와 모델 파일 저장 시 자동 새로 고침은 기본으로 켜져 있습니다. 외부 텍스처만 바꿨을 때는 F5를 누르세요.
+- **GPU 가속**　기본으로 켜져 있습니다. Vulkan과 DirectX 12를 차례로 시도하고, 사용 가능한 GPU가 없으면 CPU 렌더링을 시도합니다. 설정을 변경한 뒤에는 트레이에서도 앱을 완전히 종료하고 다시 실행하세요. CPU 모드에는 소프트웨어 렌더러가 필요하며 대형 모델이나 애니메이션은 느려질 수 있습니다.
+- **탐색기에서 스페이스바로 미리 보기**　설정에서 이 옵션을 켜고 앱을 실행한 상태로 파일 탐색기에서 모델 하나를 선택하세요. 스페이스바를 누르면 미리 보기가 열리고 다시 누르면 돌아갑니다. 스페이스바 미리 보기와 트레이 상주는 기본으로 꺼져 있습니다.
 
 ## 한국어로 전환하기
 
@@ -15,15 +23,15 @@ Windows에서 3D 모델을 빠르게 확인할 수 있는 뷰어입니다. 파�
 ## 기본 조작
 
 - **열기**　왼쪽 위의 ‘모델 열기’ 또는 Ctrl + O를 사용하세요. 누락된 텍스처는 상단의 ‘다시 연결’에서 지정할 수 있습니다.
-- **시점**　왼쪽 버튼을 누른 채 드래그하면 회전하고 오른쪽 버튼으로 드래그하면 이동합니다. 휠로 확대하거나 축소하세요. 오른쪽 위 큐브로 방향을 바꾸고 F로 화면에 맞추거나 Home으로 원근 보기를 복원할 수 있습니다.
+- **시점**　왼쪽 버튼을 누른 채 드래그하면 회전하고 오른쪽 버튼으로 드래그하면 이동합니다. 휠로 확대하거나 축소하세요. 오른쪽 위 큐브나 그 아래 메뉴로 방향을 바꾸고 F로 화면에 맞추거나 Home으로 원근 보기를 복원할 수 있습니다.
 - **표시**　1은 재질, 2는 솔리드, 3은 와이어, 4는 오버레이입니다. G로 그리드를 켜거나 끕니다.
 - **애니메이션**　하단에서 클립을 선택하고 스페이스바로 재생하거나 일시 정지하세요.
 - **파일 탐색기**　설치 버전에서 미리 보기를 켜고 파일 탐색기를 큰 아이콘 또는 아주 큰 아이콘으로 설정하세요.
 
 ## 지원 형식 및 속도
 
-GLB, glTF, FBX, OBJ, STL, PLY에 더해 1.5.0에서는 **3MF, DAE, 3DS, OFF**의 정적 메시를 지원합니다. 3DS와 MAX는 서로 다른 형식입니다. 3MF 출력 경로와 DAE 애니메이션은 표시하지 않습니다.
+GLB, glTF, FBX, OBJ, STL, PLY, 3MF, DAE, 3DS, OFF 등 10가지 형식을 지원합니다. 3MF 출력 경로와 DAE 애니메이션은 표시하지 않습니다. MAX 파일은 지원 형식으로 내보내 주세요.
 
-삼각형 80,640개의 STL 파일을 열어 첫 프레임 그리기 명령을 기록하기까지 걸린 시간의 중앙값은 **29ms**였습니다. 프로그램 시작 시간과 화면 표시 지연은 제외했습니다. [측정 환경과 지원 범위](README.md#performance)를 참고하세요.
+삼각형 80,640개의 PLY 파일을 열었을 때 시작 인수 분석 직후부터 첫 프레임 그리기 명령을 기록하기까지 걸린 시간의 중앙값은 **288ms**였습니다. 그래픽 장치 초기화가 포함된 수치이며 첫 프레임 이후에도 텍스처를 불러올 수 있습니다. [측정 환경과 결과](README.md#performance)를 확인하세요.
 
 [소스 빌드](README.md#build-from-source)　·　[MIT 라이선스](LICENSE)　·　[글꼴 라이선스](assets/fonts/OFL.txt)

@@ -93,7 +93,7 @@ impl<'a> Scene<'a> {
                     &mut self.model,
                     name,
                     resources.read_uri(name).map(Cow::Owned),
-                    resources.cache,
+                    resources,
                 )
             });
             material.maps[0] = Some(Map::new(image, 0));

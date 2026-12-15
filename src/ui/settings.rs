@@ -10,7 +10,9 @@ use crate::shell;
 
 pub struct SettingsPanel {
     pub open: bool,
-    state: shell::Settings,
+    pub(super) state: shell::Settings,
+    adapter: wgpu::AdapterInfo,
+    gpu_at_launch: bool,
     feedback: Option<(bool, String)>,
     refresh: Option<(usize, mpsc::Receiver<Result<usize>>)>,
 }
@@ -18,12 +20,20 @@ pub struct SettingsPanel {
 const MIB: usize = 1024 * 1024;
 
 impl SettingsPanel {
-    pub fn new(cache: &TextureCache, open: bool) -> Self {
-        let state = shell::settings();
+    pub fn new(
+        cache: &TextureCache,
+        adapter: wgpu::AdapterInfo,
+        gpu_at_launch: bool,
+        open: bool,
+    ) -> Self {
+        let mut state = shell::settings();
+        state.gpu_acceleration = gpu_at_launch;
         cache.set_limit(state.cache_mb as usize * MIB);
         Self {
             open,
             state,
+            adapter,
+            gpu_at_launch,
             feedback: None,
             refresh: None,
         }
@@ -98,16 +108,17 @@ impl SettingsPanel {
         }
         self.poll();
         let size = ctx.content_rect().size();
+        let compact = size.y < 560.0;
         let frame = Frame::window(&ctx.style())
             .fill(p.panel)
             .stroke(Stroke::new(1.0, p.line))
             .corner_radius(16)
-            .inner_margin(22);
+            .inner_margin(if compact { 16 } else { 22 });
         let modal = Modal::new(Id::new("settings-panel"))
             .frame(frame)
             .show(ctx, |ui| {
                 ui.set_width((size.x - 76.0).clamp(310.0, 500.0));
-                ui.set_max_height((size.y - 74.0).max(200.0));
+                ui.set_max_height((size.y - if compact { 54. } else { 74. }).max(200.0));
                 ui.horizontal(|ui| {
                     let (icon, _) = ui.allocate_exact_size(Vec2::splat(29.0), Sense::hover());
                     glyph(ui.painter(), icon.center(), 11.0, Icon::Settings, p.accent);
@@ -123,18 +134,20 @@ impl SettingsPanel {
                         self.language(ui);
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(if compact { 2.0 } else { 6.0 });
                 ScrollArea::vertical()
-                    .max_height((size.y - 124.0).max(150.0))
+                    .max_height((size.y - if compact { 98. } else { 124. }).max(150.0))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = if size.y >= 560.0 { 10.0 } else { 7.0 };
+                        ui.spacing_mut().item_spacing.y = if compact { 4.0 } else { 10.0 };
+                        self.graphics(ui, p);
                         if !self.state.installed {
                             ui.label(RichText::new(text().install).color(p.accent));
                         }
                         self.associations(ui, p);
                         self.previews(ui, p);
                         self.cache_settings(ui, p, cache);
+                        self.browsing(ui, p);
                         if let Some((error, message)) = &self.feedback {
                             ui.label(RichText::new(message).color(if *error {
                                 p.error
@@ -146,6 +159,85 @@ impl SettingsPanel {
             });
         if modal.should_close() {
             self.open = false;
+        }
+    }
+
+    fn graphics(&mut self, ui: &mut Ui, p: &Palette) {
+        let on = self.state.gpu_acceleration;
+        let software = self.adapter.device_type == wgpu::DeviceType::Cpu;
+        let api = match self.adapter.backend {
+            wgpu::Backend::Vulkan => "Vulkan",
+            wgpu::Backend::Dx12 => "DirectX 12",
+            _ => "wgpu",
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(text().gpu_acceleration).size(16.).strong())
+                .on_hover_text(text().gpu_hint);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if switch(ui, p, text().gpu_acceleration, on)
+                    .on_hover_text(text().gpu_hint)
+                    .clicked()
+                {
+                    match shell::set_gpu_acceleration(!on) {
+                        Ok(()) => {
+                            self.state.gpu_acceleration = !on;
+                            self.feedback = None;
+                            ui.ctx().request_repaint();
+                        }
+                        Err(e) => {
+                            self.feedback = Some((true, format!("{} {e}", text().gpu_save_failed)))
+                        }
+                    }
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.separator();
+                    Frame::new()
+                        .fill(if software { p.hover } else { p.active })
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(7, 3))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(if software { "CPU" } else { api })
+                                    .size(12.)
+                                    .color(if software { p.text } else { p.accent }),
+                            );
+                        });
+                    if software {
+                        hint(ui, api, p);
+                    }
+                    ui.add(
+                        Label::new(RichText::new(&self.adapter.name).size(13.).color(p.dim))
+                            .truncate(),
+                    )
+                    .on_hover_text(&self.adapter.name);
+                });
+            });
+        });
+        if self.state.gpu_acceleration != self.gpu_at_launch {
+            hint(ui, text().gpu_restart, p);
+        } else if on && software {
+            hint(ui, text().gpu_fallback, p);
+        }
+    }
+
+    fn browsing(&mut self, ui: &mut Ui, p: &Palette) {
+        heading(ui, text().browsing, p, |_| {});
+        let mut prefs = self.state.browsing;
+        ui.columns(2, |col| {
+            col[0].checkbox(&mut prefs.preload, text().preload);
+            col[0].checkbox(&mut prefs.resident, text().resident);
+            col[1].checkbox(&mut prefs.watch, text().auto_refresh);
+            col[1].checkbox(&mut prefs.peek, text().peek);
+        });
+        hint(ui, text().browse_hint, p);
+        if prefs != self.state.browsing {
+            match prefs.save() {
+                Ok(()) => {
+                    self.state.browsing = prefs;
+                    self.feedback = None;
+                }
+                Err(e) => self.feedback = Some((true, e.to_string())),
+            }
         }
     }
 
@@ -258,28 +350,10 @@ impl SettingsPanel {
         let busy = self.refresh.is_some();
         heading(ui, text().previews, p, |ui| {
             ui.add_enabled_ui(self.state.installed && !busy, |ui| {
-                let (r, response) = ui.allocate_exact_size(vec2(42.0, 23.0), Sense::click());
-                response.widget_info(|| {
-                    WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, text().previews)
-                });
-                let (fill, knob) = if on {
-                    p.play_button(response.hovered())
-                } else {
-                    (p.track, p.panel)
-                };
-                let stroke = if response.has_focus() || response.hovered() {
-                    Stroke::new(1.0, p.accent)
-                } else {
-                    Stroke::NONE
-                };
-                ui.painter().rect(r, 12, fill, stroke, StrokeKind::Inside);
-                let x = if on {
-                    r.right() - 11.5
-                } else {
-                    r.left() + 11.5
-                };
-                ui.painter().circle_filled(pos2(x, r.center().y), 8.0, knob);
-                if response.on_hover_text(text().previews_tip).clicked() {
+                if switch(ui, p, text().previews, on)
+                    .on_hover_text(text().previews_tip)
+                    .clicked()
+                {
                     self.register(None, !on);
                 }
                 let label = if !self.state.installed {
@@ -379,6 +453,29 @@ impl SettingsPanel {
     }
 }
 
+fn switch(ui: &mut Ui, p: &Palette, label: &str, on: bool) -> Response {
+    let (r, response) = ui.allocate_exact_size(vec2(42.0, 23.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, label));
+    let (fill, knob) = if on {
+        p.play_button(response.hovered())
+    } else {
+        (p.track, p.panel)
+    };
+    let stroke = if response.has_focus() || response.hovered() {
+        Stroke::new(1.0, p.accent)
+    } else {
+        Stroke::NONE
+    };
+    ui.painter().rect(r, 12, fill, stroke, StrokeKind::Inside);
+    let x = if on {
+        r.right() - 11.5
+    } else {
+        r.left() + 11.5
+    };
+    ui.painter().circle_filled(pos2(x, r.center().y), 8.0, knob);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 fn heading(ui: &mut Ui, name: &str, p: &Palette, control: impl FnOnce(&mut Ui)) {
     ui.add_space(3.0);
     ui.separator();
@@ -429,8 +526,28 @@ mod tests {
                     .unwrap();
                 let mut panel = SettingsPanel {
                     open: true,
+                    gpu_at_launch: true,
+                    adapter: wgpu::AdapterInfo {
+                        name: "Example Graphics".into(),
+                        vendor: 0,
+                        device: 0,
+                        device_type: if installed {
+                            wgpu::DeviceType::DiscreteGpu
+                        } else {
+                            wgpu::DeviceType::Cpu
+                        },
+                        backend: if installed {
+                            wgpu::Backend::Vulkan
+                        } else {
+                            wgpu::Backend::Dx12
+                        },
+                        driver: String::new(),
+                        driver_info: String::new(),
+                    },
                     state: shell::Settings {
+                        gpu_acceleration: true,
                         language: shell::LanguageChoice::Manual(lang),
+                        browsing: Default::default(),
                         installed,
                         thumbnails: installed,
                         cache_mb: 128,
@@ -455,6 +572,11 @@ mod tests {
                 }
                 let mut out = frame(vec![]);
                 assert!(visible(&out, Language::current().name()).is_some());
+                assert!(visible(&out, "Example Graphics").is_some());
+                assert!(visible(&out, text().gpu_acceleration).is_some());
+                assert_eq!(visible(&out, "CPU").is_some(), !installed);
+                assert_eq!(visible(&out, text().gpu_fallback).is_some(), !installed);
+                assert!(visible(&out, if installed { "Vulkan" } else { "DirectX 12" }).is_some());
                 for ext in MODEL_EXTENSIONS {
                     let name = super::super::format_label(ext);
                     assert!(visible(&out, &name).is_some(), "{name}");

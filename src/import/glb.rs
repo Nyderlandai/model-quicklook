@@ -30,7 +30,21 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
         raw["asset"]["version"].as_str() == Some("2.0"),
         "需要 glTF 2.0 模型"
     );
-    if resources.is_none() {
+    let embedded = resources.is_some_and(|r| r.embedded);
+    let bounded = resources.is_none() || embedded;
+    if embedded {
+        for property in ["buffers", "images"] {
+            ensure!(
+                raw[property]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|entry| entry.get("uri").is_none()),
+                "GLB uses sidecar data"
+            );
+        }
+    }
+    if bounded {
         check_thumbnail_limits(&raw)?;
     }
     let extensions: Vec<_> = raw["extensionsUsed"]
@@ -47,10 +61,10 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
                 .ok_or_else(|| draco_gltf::GltfError::ExternalResourceDenied(uri.to_owned()))
         };
         let mut options = draco_gltf::ImportOptions::default();
-        if resources.is_some() {
+        if !bounded {
             options.resolver = Some(&resolver);
         }
-        if resources.is_none() {
+        if bounded {
             check_draco_thumbnail_limits(&raw)?;
             options.limits.max_resource_bytes = Some(THUMBNAIL_BUFFER_BYTES);
             options.limits.max_total_buffer_bytes = Some(THUMBNAIL_BUFFER_BYTES);
@@ -66,7 +80,7 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
         decoded = scene.to_bytes(draco_gltf::OutputFormat::GlbV2)?;
         let new = gltf::binary::Glb::from_slice(&decoded)?;
         let json = serde_json::from_slice(&new.json)?;
-        if resources.is_none() {
+        if bounded {
             check_thumbnail_limits(&json)?;
         }
         (new.json, new.bin, json)
@@ -173,12 +187,20 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
 
     let mut model = Model::new();
     let mut images = Vec::new();
+    let mut image_bytes = 0usize;
     for (resources, image) in resources
         .into_iter()
         .flat_map(|r| document.images().map(move |i| (r, i)))
     {
         let (name, data) = match image.source() {
             gltf::image::Source::View { view, mime_type: _ } => {
+                if embedded {
+                    image_bytes = image_bytes.saturating_add(view.length());
+                    ensure!(
+                        image_bytes <= 24 * 1024 * 1024,
+                        "Too much embedded texture data"
+                    );
+                }
                 let start = view.offset();
                 let bytes = get_buffer(view.buffer())
                     .and_then(|data| data.get(start..start.saturating_add(view.length())));
@@ -196,7 +218,7 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
                 resources.read_uri(uri).map(Cow::Owned),
             ),
         };
-        images.push(add_image(&mut model, name, data, resources.cache));
+        images.push(add_image(&mut model, name, data, resources));
     }
     let texture_ref = |texture: gltf::Texture<'_>, uv| {
         let data = &raw["textures"][texture.index()];
@@ -285,6 +307,7 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
     let mut seen = vec![false; model.nodes.len()];
     let mut thumbnail_vertices = 0;
     let mut thumbnail_indices = 0;
+    let mut joint_count = 0;
     while let Some(node) = stack.pop() {
         let i = node.index();
         if std::mem::replace(&mut seen[i], true) {
@@ -317,7 +340,14 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
             ) {
                 continue;
             }
-            if resources.is_none() {
+            if bounded {
+                if embedded {
+                    joint_count += joints.len();
+                    ensure!(
+                        joint_count <= 65536 && model.meshes.len() < 8192,
+                        "Too many mesh instances"
+                    );
+                }
                 let vertices = primitive.get(&Semantic::Positions).map_or(0, |a| a.count());
                 thumbnail_vertices += vertices;
                 thumbnail_indices += primitive.indices().map_or(vertices, |a| a.count())
@@ -427,11 +457,22 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
     if resources.is_none() {
         return Ok(model);
     }
+    let mut key_count = 0usize;
     for animation in document.animations() {
         use gltf::animation::{Interpolation as GltfInterpolation, util::ReadOutputs};
         let mut tracks = Vec::new();
         let mut duration: f32 = 0.0;
         for channel in animation.channels() {
+            if embedded {
+                let sampler = channel.sampler();
+                key_count = key_count
+                    .saturating_add(sampler.input().count())
+                    .saturating_add(sampler.output().count());
+                ensure!(
+                    key_count <= 1_000_000,
+                    "Too many animation samples for preloading"
+                );
+            }
             let reader = channel.reader(get_buffer);
             let Some(times) = reader.read_inputs() else {
                 continue;

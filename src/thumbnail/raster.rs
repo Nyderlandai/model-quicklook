@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
 use glam::{DMat3, DVec3, Vec2, Vec3};
 
-use crate::{Thumbnail, scene::Triangle};
+use super::{Thumbnail, scene::Triangle};
 
 pub fn render(triangles: &[Triangle], edge: u32) -> Result<Thumbnail> {
     let eye = DVec3::new(3.0, 2.15, 4.0).normalize();
@@ -60,7 +60,9 @@ pub fn render(triangles: &[Triangle], edge: u32) -> Result<Thumbnail> {
 
         let normal = (cross * cross.z.signum()).normalize() * Vec3::new(1.0, -1.0, 1.0);
         let intensity = 0.36 + 0.64 * normal.dot(light).max(0.0);
-        let rgb = (triangle.color * intensity).clamp(Vec3::ZERO, Vec3::ONE);
+        // Thumbnails intentionally skip external textures. Keep shadows readable
+        // on dark backgrounds even when the material multiplier is nearly black.
+        let rgb = (triangle.color.max(Vec3::splat(0.085)) * intensity).clamp(Vec3::ZERO, Vec3::ONE);
         let rgb = rgb
             .to_array()
             .map(|v| (255.0 * v.powf(1.0 / 2.2)).round() as u8);
