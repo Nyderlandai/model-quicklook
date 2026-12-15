@@ -374,24 +374,22 @@ impl App {
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let middley = rect.center().y;
-                style::logo(
-                    ui.painter(),
-                    Pos2::new(rect.left() + 13.0, middley),
-                    14.0,
-                    &self.palette,
-                );
-                ui.painter().text(
-                    Pos2::new(rect.left() + 38.0, middley),
-                    Align2::LEFT_CENTER,
-                    "模型快览",
-                    FontId::proportional(17.0),
-                    self.palette.text,
-                );
+                let open =
+                    Rect::from_min_size(pos2(rect.left(), middley - 18.0), vec2(118.0, 36.0));
+                if self
+                    .palette
+                    .button_at(ui, "open", open, Some(Icon::Open), "打开模型", false, true)
+                    .on_hover_text("打开模型或同时选中贴图（Ctrl+O）")
+                    .clicked()
+                {
+                    self.dialog();
+                }
 
+                let mut available_right = rect.right();
                 #[cfg(windows)]
-                let right = {
+                {
                     let gear = Rect::from_min_size(
-                        pos2(rect.right() - 36.0, middley - 18.0),
+                        pos2(available_right - 36.0, middley - 18.0),
                         Vec2::splat(36.0),
                     );
                     if self
@@ -410,23 +408,8 @@ impl App {
                     {
                         self.settings.open(&self.loader.cache);
                     }
-                    gear.left() - 9.0
-                };
-                #[cfg(not(windows))]
-                let right = rect.right();
-                let open = Rect::from_min_size(
-                    Pos2::new(right - 118.0, middley - 18.0),
-                    vec2(118.0, 36.0),
-                );
-                if self
-                    .palette
-                    .button_at(ui, "open", open, Some(Icon::Open), "打开模型", false, true)
-                    .on_hover_text("打开模型或同时选中贴图（Ctrl+O）")
-                    .clicked()
-                {
-                    self.dialog();
+                    available_right = gear.left() - 9.0;
                 }
-                let mut available_right = open.left() - 8.0;
                 if let Some(active) = &self.active {
                     let missing = active.model.missing_textures.len();
                     if missing > 0 {
@@ -460,7 +443,7 @@ impl App {
                         )
                         .size()
                         .x;
-                    let available_left = rect.left() + 134.0;
+                    let available_left = open.right() + 8.0;
                     let width = (name_width + 62.0)
                         .min((available_right - available_left).clamp(0.0, 460.0));
                     let mut center = rect.center();

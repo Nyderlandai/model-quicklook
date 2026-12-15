@@ -102,7 +102,7 @@ pub enum Icon {
     Loop,
 }
 
-pub fn logo(painter: &Painter, center: Pos2, radius: f32, p: &Palette) {
+fn logo(painter: &Painter, center: Pos2, radius: f32, p: &Palette) {
     let accent = p.appearance.accent;
     let points = cube_lines()[0]
         .iter()

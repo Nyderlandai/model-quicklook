@@ -8,32 +8,32 @@
 
 <p align="center">
   <strong>Windows 原生 3D 模型快速预览器</strong><br>
-  80,640 个三角面的 STL，打开文件到记录首帧绘制命令的中位数为 <a href="#打开速度"><strong>37 毫秒</strong></a>。
+  80,640 个三角面的 STL，打开文件到记录首帧绘制命令的中位数为 <a href="#打开速度"><strong>35 毫秒</strong></a>。
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Setup-x64.exe"><img src="docs/download-setup.svg" width="184" height="48" alt="下载安装版"></a>
+  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/Model-Quicklook-1.4.1-Setup-x64.exe"><img src="docs/download-setup.svg" width="184" height="48" alt="下载安装版"></a>
   &nbsp;
-  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Portable-x64.exe"><img src="docs/download-portable.svg" width="184" height="48" alt="下载便携版"></a>
+  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/Model-Quicklook-1.4.1-Portable-x64.exe"><img src="docs/download-portable.svg" width="184" height="48" alt="下载便携版"></a>
 </p>
 
 <p align="center">
-  Windows 10 / 11 x64　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/tag/v1.4.0">v1.4.0 更新说明</a>　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/SHA256SUMS.txt">SHA-256 校验值</a>　·　<a href="LICENSE">MIT</a>
+  Windows 10 / 11 x64　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/tag/v1.4.1">v1.4.1 更新说明</a>　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/SHA256SUMS.txt">SHA-256 校验值</a>　·　<a href="LICENSE">MIT</a>
 </p>
 
 ![模型快览的暗色界面，正在显示带顶点色的 PLY 网格](docs/ply-preview.png)
 
-**日常使用选[安装版](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Setup-x64.exe)**，可以在资源管理器里预览模型并设置文件关联。**临时看模型选[便携版](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Portable-x64.exe)**，下载单个 EXE 就能运行。两版都支持下列六种格式。
+**日常使用选[安装版](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/Model-Quicklook-1.4.1-Setup-x64.exe)**，可以在资源管理器里预览模型并设置文件关联。**临时看模型选[便携版](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/Model-Quicklook-1.4.1-Portable-x64.exe)**，下载单个 EXE 就能运行。两版都支持下列六种格式。
 
 ## 打开速度
 
 | 测试模型 | 三角面 | 首帧中位数 | 10 次实测范围 |
 | --- | ---: | ---: | ---: |
-| Trefoil.stl · 二进制网格 | 80,640 | **37 毫秒** | 29–49 毫秒 |
-| Spectrum.ply · 顶点色 | 80,640 | **48 毫秒** | 30–77 毫秒 |
-| LittlestTokyo.glb · 4 张贴图、1 段动画 | 141,802 | **195 毫秒** | 190–203 毫秒 |
+| Trefoil.stl · 二进制网格 | 80,640 | **35 毫秒** | 33–36 毫秒 |
+| Spectrum.ply · 顶点色 | 80,640 | **35 毫秒** | 34–40 毫秒 |
+| LittlestTokyo.glb · 4 张贴图、1 段动画 | 141,802 | **188 毫秒** | 184–206 毫秒 |
 
-测试使用 1.4.0 便携版、Windows 11、Ryzen 7 9700X 和 GeForce RTX 5080，图形后端为 Vulkan，窗口大小为 1280 × 800。每个文件先预热一次，再分别启动 10 次程序打开同一文件，结果取整到毫秒。
+测试使用 1.4.1 便携版、Windows 11、Ryzen 7 9700X 和 GeForce RTX 5080，图形后端为 Vulkan，窗口大小为 1280 × 800。每个文件先预热一次，再分别启动 10 次程序打开同一文件，结果取整到毫秒。
 
 计时从[开始加载模型](src/ui.rs#L191)到[记录首帧绘制命令](src/render.rs#L937-L944)，不含程序冷启动及显示器呈现时间。磁盘、硬件、贴图和模型复杂度都会影响结果。可在状态栏查看自己模型的「首帧」时间。
 
@@ -41,7 +41,7 @@
 
 ## 打开第一个模型
 
-1. **拖入文件。** 把模型拖到窗口，或按 <kbd>Ctrl</kbd> + <kbd>O</kbd> 打开。模型、贴图和附属文件可以一起选。遇到缺失贴图，点击顶部的「补选贴图」即可在当前预览中替换。
+1. **打开模型。** 点击左上角的「打开模型」或按 <kbd>Ctrl</kbd> + <kbd>O</kbd>，也可以直接将文件拖入窗口。模型、贴图和附属文件可以一起选。遇到缺失贴图，点击顶部的「补选贴图」即可在当前预览中替换。
 2. **检查网格。** 按 <kbd>4</kbd> 把三角网格线叠到材质上。点击右上角视图方块切换方向，按 <kbd>Home</kbd> 回到透视视图。
 3. **查看动画。** 有动画时，底栏会自动显示片段选择器和时间轴。按空格播放或暂停，拖动时间轴定位，也可以变速、循环播放。
 

@@ -8,34 +8,34 @@
 
 <p align="center">
   <strong>Fast, native 3D previews for Windows</strong><br>
-  <a href="#performance"><strong>37 ms</strong></a> median from opening an 80,640-triangle STL to recording the first frame.
+  <a href="#performance"><strong>35 ms</strong></a> median from opening an 80,640-triangle STL to recording the first frame.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Setup-x64.exe"><img src="docs/download-setup-en.svg" width="208" height="48" alt="Download installer"></a>
+  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/Model-Quicklook-1.4.1-Setup-x64.exe"><img src="docs/download-setup-en.svg" width="208" height="48" alt="Download installer"></a>
   &nbsp;
-  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Portable-x64.exe"><img src="docs/download-portable-en.svg" width="174" height="48" alt="Download portable EXE"></a>
+  <a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/Model-Quicklook-1.4.1-Portable-x64.exe"><img src="docs/download-portable-en.svg" width="174" height="48" alt="Download portable EXE"></a>
 </p>
 
 <p align="center">
-  Windows 10 / 11 x64　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/tag/v1.4.0">v1.4.0 release notes</a>　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/SHA256SUMS.txt">SHA-256 checksums</a>　·　<a href="LICENSE">MIT</a>
+  Windows 10 / 11 x64　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/tag/v1.4.1">v1.4.1 release notes</a>　·　<a href="https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/SHA256SUMS.txt">SHA-256 checksums</a>　·　<a href="LICENSE">MIT</a>
 </p>
 
 ![A PLY mesh with vertex colors in the dark viewport](docs/ply-preview.png)
 
 Browse models as thumbnails in File Explorer. Drag a file into Model Quicklook to inspect its materials, see the wireframe over the surface, or scrub through an animation.
 
-Choose the **[installer](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Setup-x64.exe)** for Explorer thumbnails and file associations. The **[portable EXE](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.0/Model-Quicklook-1.4.0-Portable-x64.exe)** runs directly and opens the same six formats. The desktop interface is currently in Simplified Chinese.
+Choose the **[installer](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/Model-Quicklook-1.4.1-Setup-x64.exe)** for Explorer thumbnails and file associations. The **[portable EXE](https://github.com/Nyderlandai/model-quicklook/releases/download/v1.4.1/Model-Quicklook-1.4.1-Portable-x64.exe)** runs directly and opens the same six formats. The desktop interface is currently in Simplified Chinese.
 
 ## Performance
 
 | Sample | Triangles | Median time to first frame | Range over 10 runs |
 | --- | ---: | ---: | ---: |
-| Trefoil.stl · binary mesh | 80,640 | **37 ms** | 29–49 ms |
-| Spectrum.ply · vertex colors | 80,640 | **48 ms** | 30–77 ms |
-| LittlestTokyo.glb · 4 textures, 1 animation | 141,802 | **195 ms** | 190–203 ms |
+| Trefoil.stl · binary mesh | 80,640 | **35 ms** | 33–36 ms |
+| Spectrum.ply · vertex colors | 80,640 | **35 ms** | 34–40 ms |
+| LittlestTokyo.glb · 4 textures, 1 animation | 141,802 | **188 ms** | 184–206 ms |
 
-We tested the v1.4.0 portable build on Windows 11 with a Ryzen 7 9700X and a GeForce RTX 5080, using Vulkan at 1280 × 800. After one warm-up per file, we opened each file in ten fresh processes. Times are rounded to the nearest millisecond.
+We tested the v1.4.1 portable build on Windows 11 with a Ryzen 7 9700X and a GeForce RTX 5080, using Vulkan at 1280 × 800. After one warm-up per file, we opened each file in ten fresh processes. Times are rounded to the nearest millisecond.
 
 The timer starts when the viewer [requests a model](src/ui.rs#L191) and stops when it [records the first frame’s draw commands](src/render.rs#L937-L944). It excludes application startup and display latency. Results vary with hardware, storage, textures and mesh complexity. Look for **首帧** in the status bar to check your own files.
 
@@ -43,7 +43,7 @@ The viewer reads files, parses models and prepares geometry buffers on a backgro
 
 ## Quick start
 
-1. **Open a model.** Drop it into the window or press <kbd>Ctrl</kbd> + <kbd>O</kbd>. You can select the model and its companion files together. If a texture is missing, use **补选贴图** in the top bar to locate it for the current preview.
+1. **Open a model.** Click **打开模型** in the upper-left corner, drop a file into the window, or press <kbd>Ctrl</kbd> + <kbd>O</kbd>. You can select the model and its companion files together. If a texture is missing, use **补选贴图** in the top bar to locate it for the current preview.
 2. **Inspect the mesh.** Press <kbd>4</kbd> to overlay triangle edges on the material. Click a face of the view cube to look straight at that side. Press <kbd>Home</kbd> to return to perspective.
 3. **Preview motion.** For animated models, choose a clip in the bottom bar. Press <kbd>Space</kbd> to play or pause. Drag the timeline to scrub, change the speed or turn on looping.
 

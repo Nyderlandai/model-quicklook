@@ -225,6 +225,17 @@ def verify_formats(exe, directory, colors):
 def verify(exe, directory):
     empty = capture(exe, directory, "welcome", source="")
     assert ImageStat.Stat(patch(empty)).extrema[0][1] - ImageStat.Stat(patch(empty)).extrema[0][0] > 20
+    # Open occupies the former branding slot. Only Settings remains on the right.
+    scale = empty.width / 1280
+
+    def header_contrast(left, right):
+        region = empty.crop(tuple(round(p * scale) for p in (left, 15, right, 44)))
+        return max(high - low for low, high in region.getextrema())
+
+    assert header_contrast(18, 130) > 35, "missing Open button on the left"
+    assert header_contrast(146, 272) < 5, "duplicate app icon or title in the toolbar"
+    assert header_contrast(1106, 1216) < 5, "Open button still on the right"
+    assert header_contrast(1232, 1264) > 35, "missing Settings button"
     colors = [(240, 24, 27), (18, 222, 48), (34, 82, 242), (235, 213, 20)]
     swatch = Image.new("RGB", (4, 1))
     swatch.putdata(colors)
