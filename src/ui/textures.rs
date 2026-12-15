@@ -1,5 +1,6 @@
 use anyhow::Result;
 use eframe::egui::{self, Context};
+use model_preview::i18n::text;
 use std::path::PathBuf;
 
 use crate::render::{GpuImage, ImageMips, Renderer};
@@ -15,13 +16,13 @@ impl App {
             return;
         };
         let mut chosen = None;
-        egui::Window::new("缺失贴图")
+        egui::Window::new(text().missing)
             .open(&mut self.missing_open)
-            .default_width(360.0)
+            .default_width(410.0)
             .show(ctx, |ui| {
                 let missing = &active.model.missing_textures;
                 if missing.is_empty() {
-                    ui.label("贴图已补齐");
+                    ui.label(text().complete);
                     return;
                 }
                 egui::ScrollArea::vertical()
@@ -40,9 +41,9 @@ impl App {
                                     .add_enabled(
                                         can_pick,
                                         egui::Button::new(if busy {
-                                            "读取中…"
+                                            text().reading
                                         } else {
-                                            "选择贴图"
+                                            text().pick
                                         }),
                                     )
                                     .clicked()
@@ -61,7 +62,7 @@ impl App {
             });
         if let Some(slot) = chosen {
             let picked = rfd::FileDialog::new()
-                .add_filter("贴图", IMAGE_EXTENSIONS)
+                .add_filter(text().texture, IMAGE_EXTENSIONS)
                 .pick_file();
             if let Some(path) = picked {
                 self.relink_image(slot, path);
@@ -80,7 +81,7 @@ impl App {
         if self.loader.image(request) {
             self.image_busy = Some((active.id, slot));
         } else {
-            self.notice = Some((true, "贴图加载线程已退出。".into()));
+            self.notice = Some((true, text().texture_worker.into()));
         }
     }
 
@@ -119,11 +120,19 @@ impl App {
                 active.model.missing_textures.remove(index);
                 active.textures += 1;
                 if !self.loading {
-                    self.notice = Some((false, format!("已补选贴图 {}", file_name(&request.path))));
+                    self.notice = Some((
+                        false,
+                        format!("{}  {}", text().relinked, file_name(&request.path)),
+                    ));
                 }
             }
             Err(error) => {
-                active.model.missing_textures[index].problem = format!("所选贴图不可用：{error:#}");
+                active.model.missing_textures[index].problem =
+                    if error.to_string() == text().invalid_texture {
+                        format!("{error:#}")
+                    } else {
+                        format!("{}  {error:#}", text().invalid_texture)
+                    };
             }
         }
     }

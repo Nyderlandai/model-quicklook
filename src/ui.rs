@@ -27,6 +27,7 @@ use crate::render::{DisplayMode, Frame as ViewFrame, Renderer, Upload, ViewportC
 use loader::{ImageRequest, Loader, Report, Request};
 use model_preview::{
     camera::{Camera, View},
+    i18n::{Language, text},
     import,
     model::{Bounds, Model, Pose},
     playback::Playback,
@@ -101,10 +102,7 @@ impl App {
         appearance.mode = capture_theme.unwrap_or(appearance.mode);
         let palette = Palette::new(appearance);
         style::apply_appearance(&cc.egui_ctx, &palette);
-        let device = cc
-            .wgpu_render_state
-            .clone()
-            .context("找不到可用的原生 GPU 设备")?;
+        let device = cc.wgpu_render_state.clone().context(text().gpu_error)?;
         let (renderer, upload) = Renderer::new(&device);
         device.renderer.write().callback_resources.insert(renderer);
         let loader = Loader::start(upload.clone(), cc.egui_ctx.clone())?;
@@ -177,13 +175,13 @@ impl App {
         let Some(path) = paths.iter().find(|path| import::is_model(path)).cloned() else {
             self.notice = Some((
                 true,
-                format!("请选择模型文件，支持 {}", import::FORMAT_LIST),
+                format!("{}   {}", text().supported, import::FORMAT_LIST),
             ));
             return;
         };
         self.serial = self.serial.wrapping_add(1);
         self.loading = true;
-        self.notice = Some((false, format!("正在读取 {}…", file_name(&path))));
+        self.notice = Some((false, format!("{} {}…", text().read, file_name(&path))));
         let request = Request {
             id: self.serial,
             path,
@@ -192,7 +190,7 @@ impl App {
         };
         if !self.loader.open(request) {
             self.loading = false;
-            self.notice = Some((true, "模型加载线程已退出。".into()));
+            self.notice = Some((true, text().worker.into()));
         }
     }
 
@@ -204,7 +202,7 @@ impl App {
             .chain(IMAGE_EXTENSIONS.iter().copied())
             .collect::<Vec<_>>();
         let dialog = rfd::FileDialog::new()
-            .add_filter("三维模型与附属文件", &extensions)
+            .add_filter(text().files, &extensions)
             .add_filter(import::FORMAT_LIST, import::MODEL_EXTENSIONS);
         if let Some(files) = dialog.pick_files() {
             self.open(files);
@@ -241,7 +239,7 @@ impl App {
                             if more == 0 {
                                 first.clone()
                             } else {
-                                format!("{first}，另有 {more} 条提示")
+                                format!("{first}  (+{more} {})", text().more)
                             },
                         )
                     });
@@ -272,9 +270,12 @@ impl App {
                     self.fit();
                 }
                 Err(error) => {
-                    let message = format!("无法打开 {name}。{error:#}");
+                    let message = format!("{} {name}\n{}", text().open_error, model_error(&error));
                     if let Some(path) = &self.capture {
-                        let _ = std::fs::write(path.with_extension("error.txt"), &message);
+                        let _ = std::fs::write(
+                            path.with_extension("error.txt"),
+                            format!("{message}\n{error:#}"),
+                        );
                     }
                     self.notice = Some((true, message));
                 }
@@ -375,11 +376,11 @@ impl App {
                 let rect = ui.max_rect();
                 let middley = rect.center().y;
                 let open =
-                    Rect::from_min_size(pos2(rect.left(), middley - 18.0), vec2(118.0, 36.0));
+                    Rect::from_min_size(pos2(rect.left(), middley - 18.0), vec2(130.0, 36.0));
                 if self
                     .palette
-                    .button_at(ui, "open", open, Some(Icon::Open), "打开模型", false, true)
-                    .on_hover_text("打开模型或同时选中贴图（Ctrl+O）")
+                    .button_at(ui, "open", open, Some(Icon::Open), text().open, false, true)
+                    .on_hover_text(text().open_tip)
                     .clicked()
                 {
                     self.dialog();
@@ -403,7 +404,7 @@ impl App {
                             self.settings.open,
                             true,
                         )
-                        .on_hover_text("设置（Ctrl+,）")
+                        .on_hover_text(text().settings_tip)
                         .clicked()
                     {
                         self.settings.open(&self.loader.cache);
@@ -424,7 +425,7 @@ impl App {
                                 "missing-textures",
                                 repair,
                                 None,
-                                &format!("补选贴图 ({missing})"),
+                                &format!("{} ({missing})", text().relink),
                                 self.missing_open,
                                 !self.loading,
                             )
@@ -491,36 +492,39 @@ impl App {
             .frame(style::panel(&self.palette, 16, 0))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
-                let text = if let Some(active) = &self.active {
+                let status = if let Some(active) = &self.active {
                     let sample = active.paint_time.load(Ordering::Relaxed);
                     let timing = if sample > 0 && rect.width() >= 695.0 {
-                        format!("     首帧 {:.0} ms", sample as f64 / 1000.0)
+                        format!("     {} {:.0} ms", text().frame, sample as f64 / 1000.0)
                     } else {
                         String::new()
                     };
                     format!(
-                        "{} 网格     {} 三角面     {} 贴图{timing}",
+                        "{} {}     {} {}     {} {}{timing}",
+                        text().meshes,
                         style::grouped(active.model.meshes.len()),
+                        text().triangles,
                         style::grouped(active.triangles),
+                        text().tex_count,
                         active.textures
                     )
                 } else if self.loading {
-                    "正在载入模型…".to_owned()
+                    text().loading.to_owned()
                 } else {
-                    "Ctrl+O   打开模型".to_owned()
+                    text().open_shortcut.to_owned()
                 };
                 let left = ui.painter().text(
                     rect.left_center(),
                     Align2::LEFT_CENTER,
-                    text,
+                    status,
                     FontId::proportional(12.5),
                     self.palette.dim,
                 );
-                if rect.right() - left.right() > 248.0 {
+                if rect.right() - left.right() > 352.0 {
                     ui.painter().text(
                         rect.right_center(),
                         Align2::RIGHT_CENTER,
-                        "左键旋转   ·   右键平移   ·   滚轮缩放",
+                        text().navigation,
                         FontId::proportional(12.5),
                         self.palette.dim,
                     );
@@ -547,13 +551,13 @@ impl App {
                 ui.painter().text(
                     Pos2::new(rect.left(), y),
                     Align2::LEFT_CENTER,
-                    "动画",
+                    text().clip,
                     FontId::proportional(14.0),
                     self.palette.text,
                 );
                 let clip_width = (rect.width() * 0.19).clamp(110.0, 205.0);
                 let selector = Rect::from_min_size(
-                    Pos2::new(rect.left() + 40.0, y - 13.0),
+                    Pos2::new(rect.left() + 62.0, y - 13.0),
                     vec2(clip_width, 26.0),
                 );
                 ui.scope_builder(
@@ -570,7 +574,7 @@ impl App {
                             let current = clips
                                 .get(self.playback.clip)
                                 .map(|clip| clip.name.as_str())
-                                .unwrap_or("无动画");
+                                .unwrap_or(text().no_animation);
                             ComboBox::from_id_salt("clips")
                                 .width(clip_width)
                                 .selected_text(current)
@@ -602,7 +606,7 @@ impl App {
                         false,
                         enabled,
                     )
-                    .on_hover_text("回到开头")
+                    .on_hover_text(text().first)
                     .clicked()
                 {
                     self.playback.seek(0.0, duration);
@@ -624,9 +628,9 @@ impl App {
                         enabled,
                     )
                     .on_hover_text(if self.playback.playing {
-                        "暂停（空格）"
+                        text().pause_tip
                     } else {
-                        "播放（空格）"
+                        text().play_tip
                     })
                     .clicked()
                 {
@@ -643,7 +647,7 @@ impl App {
                 ui.painter().text(
                     Pos2::new(timer_x, y),
                     Align2::LEFT_CENTER,
-                    format!("{:.2} / {:.2} 秒", self.playback.time, duration),
+                    format!("{:.2} / {:.2} s", self.playback.time, duration),
                     FontId::monospace(12.0),
                     self.palette.dim,
                 );
@@ -683,7 +687,7 @@ impl App {
                         enabled && self.playback.looping,
                         enabled,
                     )
-                    .on_hover_text("循环播放")
+                    .on_hover_text(text().loop_tip)
                     .clicked()
                 {
                     self.playback.looping = !self.playback.looping;
@@ -693,7 +697,11 @@ impl App {
 
     fn tools(&mut self, ctx: &Context) {
         SidePanel::left("tools")
-            .exact_width(76.0)
+            .exact_width(if Language::current() == Language::Japanese {
+                88.0
+            } else {
+                76.0
+            })
             .resizable(false)
             .frame(style::panel(&self.palette, 8, 9))
             .show(ctx, |ui| {
@@ -705,16 +713,21 @@ impl App {
                     (
                         DisplayMode::Material,
                         Icon::Material,
-                        "材质",
-                        "显示原始材质（1）",
+                        text().material,
+                        text().material_tip,
                     ),
-                    (DisplayMode::Solid, Icon::Cube, "实体", "显示纯色实体（2）"),
-                    (DisplayMode::Wire, Icon::Wire, "线框", "显示三角线框（3）"),
+                    (
+                        DisplayMode::Solid,
+                        Icon::Cube,
+                        text().solid,
+                        text().solid_tip,
+                    ),
+                    (DisplayMode::Wire, Icon::Wire, text().wire, text().wire_tip),
                     (
                         DisplayMode::Overlay,
                         Icon::Overlay,
-                        "叠加",
-                        "在材质上叠加三角线框（4）",
+                        text().overlay,
+                        text().overlay_tip,
                     ),
                 ] {
                     if self
@@ -731,16 +744,16 @@ impl App {
                 ui.add_space(6.0);
                 if self
                     .palette
-                    .tool(ui, "网格", Icon::Grid, self.grid, true)
-                    .on_hover_text("切换网格（G）")
+                    .tool(ui, text().grid, Icon::Grid, self.grid, true)
+                    .on_hover_text(text().grid_tip)
                     .clicked()
                 {
                     self.grid = !self.grid;
                 }
                 if self
                     .palette
-                    .tool(ui, "适配", Icon::Fit, false, self.active.is_some())
-                    .on_hover_text("构图适配（F）")
+                    .tool(ui, text().fit, Icon::Fit, false, self.active.is_some())
+                    .on_hover_text(text().fit_tip)
                     .clicked()
                 {
                     self.fit();
@@ -899,6 +912,7 @@ impl App {
                 let adapter = self.device.adapter.get_info();
                 let diagnostics = serde_json::json!({
                     "name": active.name,
+                    "language": model_preview::i18n::Language::current().code(),
                     "meshes": active.model.meshes.len(),
                     "triangles": active.triangles,
                     "textures": active.textures,
@@ -980,4 +994,48 @@ fn file_name(path: &std::path::Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+// Preserve actionable filenames. Parser diagnostics are kept verbatim in capture reports.
+fn model_error(error: &anyhow::Error) -> String {
+    let message = error.to_string();
+    let t = text();
+    if message.starts_with(t.buffer_failed) || message == t.file_read {
+        return message;
+    }
+    let contains = |terms: &[&str]| terms.iter().any(|term| message.contains(term));
+    if contains(&["没有多边形面", "没有可预览的三角网格"]) {
+        t.no_faces
+    } else if contains(&["需要 glTF 2.0"]) {
+        t.invalid_version
+    } else if contains(&[
+        "超限",
+        "过多",
+        "过大",
+        "显存",
+        "显卡",
+        "Too many",
+        "exceeds",
+        "Excessive",
+    ]) {
+        t.too_large
+    } else if contains(&[
+        "循环",
+        "Cyclic",
+        "Missing 3MF component",
+        "Missing COLLADA node",
+    ]) {
+        t.invalid_scene
+    } else if contains(&["缺少二进制", "引用的二进制", "Missing 3MF part"]) {
+        t.missing_resource
+    } else if contains(&["顶点", "索引", "vertex", "index", "polygon"]) {
+        t.invalid_mesh
+    } else if (Language::current() == Language::Chinese && !message.is_ascii())
+        || (Language::current() == Language::English && message.is_ascii())
+    {
+        return message;
+    } else {
+        t.bad_data
+    }
+    .to_owned()
 }

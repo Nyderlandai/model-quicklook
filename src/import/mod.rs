@@ -1,9 +1,15 @@
+use crate::i18n::text;
 mod cache;
+mod collada;
 mod fbx;
 mod glb;
 mod obj;
+mod off;
 mod ply;
+mod scene;
 mod stl;
+mod studio;
+mod threemf;
 
 use std::{
     borrow::Cow,
@@ -19,8 +25,10 @@ use percent_encoding::percent_decode_str;
 use crate::model::{MissingTexture, Model, Texture};
 pub use cache::TextureCache;
 
-pub const MODEL_EXTENSIONS: &[&str] = &["glb", "gltf", "fbx", "obj", "stl", "ply"];
-pub const FORMAT_LIST: &str = "GLB · glTF · FBX · OBJ · STL · PLY";
+pub const MODEL_EXTENSIONS: &[&str] = &[
+    "glb", "gltf", "fbx", "obj", "stl", "ply", "3mf", "dae", "3ds", "off",
+];
+pub const FORMAT_LIST: &str = "GLB · glTF · FBX · OBJ · STL · PLY · 3MF · DAE · 3DS · OFF";
 const UNCOLORED_MESH: [f32; 4] = [0.36, 0.48, 0.63, 1.0];
 
 pub fn is_model(path: &Path) -> bool {
@@ -40,7 +48,7 @@ pub fn load(path: &Path, companions: &[PathBuf]) -> Result<Model> {
 }
 
 pub fn load_with_cache(path: &Path, companions: &[PathBuf], cache: &TextureCache) -> Result<Model> {
-    let file = fs::read(path).context("无法读取模型文件")?;
+    let file = fs::read(path).context(text().file_read)?;
     let resources = Resources {
         folder: path.parent().unwrap_or(Path::new(".")),
         companions,
@@ -56,6 +64,10 @@ pub fn load_with_cache(path: &Path, companions: &[PathBuf], cache: &TextureCache
         "obj" => obj::load(&file, &resources)?,
         "stl" => stl::load(&file, false)?,
         "ply" => ply::load(&file, false)?,
+        "3mf" => threemf::load(&file, false)?,
+        "dae" => collada::load(&file, Some(&resources))?,
+        "3ds" => studio::load(&file, Some(&resources))?,
+        "off" => off::load(&file, false)?,
         _ => bail!("支持的模型格式为 {FORMAT_LIST}"),
     };
     result.finish()?;
@@ -91,6 +103,14 @@ pub fn load_thumbnail_mesh(bytes: &[u8]) -> Option<Result<Model>> {
         ply::load(bytes, true)
     } else if bytes.starts_with(b"glTF") || text.starts_with(b"{") {
         return Some(load_thumbnail_glb(bytes));
+    } else if bytes.starts_with(b"PK\x03\x04") {
+        threemf::load(bytes, true)
+    } else if bytes.starts_with(b"MM") {
+        studio::load(bytes, None)
+    } else if text.starts_with(b"<") {
+        collada::load(bytes, None)
+    } else if off::matches(text) {
+        off::load(bytes, true)
     } else {
         return None;
     };
@@ -124,8 +144,8 @@ fn static_mesh(vertices: Vec<crate::model::Vertex>, indices: Vec<u32>) -> Result
 }
 
 pub fn load_texture(path: &Path) -> Result<Texture> {
-    let data = fs::read(path).context("无法读取所选贴图")?;
-    decode_texture(&data, &path.to_string_lossy()).context("无法解码所选贴图")
+    let data = fs::read(path).context(text().file_read)?;
+    decode_texture(&data, &path.to_string_lossy()).context(text().invalid_texture)
 }
 
 pub(super) struct Resources<'a> {
@@ -144,7 +164,7 @@ impl Resources<'_> {
             return Ok(percent_decode_str(data).collect());
         }
         let path = percent_decode_str(uri).decode_utf8_lossy();
-        let file = self.resolve(&path).context("找不到引用文件")?;
+        let file = self.resolve(&path).context(text().not_found)?;
         Ok(fs::read(file)?)
     }
 
@@ -193,7 +213,7 @@ fn decode_texture(data: &[u8], name: &str) -> Result<Texture> {
                 && height <= 16384
                 && decoder.face_count() == 1
                 && decoder.layer_count() <= 1,
-            "无效的二维 KTX2 贴图"
+            text().invalid_texture
         );
         let rgba = decoder
             .transcode(0, TargetFormat::Rgba32, DecodeFlags::NONE)
@@ -237,7 +257,7 @@ fn add_image(
             model.missing_textures.push(MissingTexture {
                 image,
                 name: if name.is_empty() {
-                    "未命名贴图"
+                    text().unknown
                 } else {
                     name
                 }

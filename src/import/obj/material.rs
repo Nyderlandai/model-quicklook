@@ -1,3 +1,4 @@
+use crate::i18n::text;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -36,8 +37,8 @@ pub(super) fn convert(
         let key = path.clone().unwrap_or_else(|| folder.join(reference.name));
         let image = *images.entry(key).or_insert_with(|| {
             let bytes = path
-                .context("找不到 OBJ 贴图")
-                .and_then(|path| fs::read(path).context("无法读取 OBJ 贴图"))
+                .context(text().not_found)
+                .and_then(|path| fs::read(path).context(text().invalid_texture))
                 .map(Cow::Owned);
             add_image(model, reference.name, bytes, resources.cache)
         });

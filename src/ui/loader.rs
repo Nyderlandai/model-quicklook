@@ -1,3 +1,4 @@
+use model_preview::i18n::text;
 use std::{
     path::PathBuf,
     sync::{
@@ -80,7 +81,7 @@ impl Loader {
                                 let parse_ms = start.elapsed().as_millis();
                                 ensure!(
                                     request.id == next_id.load(Ordering::Relaxed),
-                                    "已选择其他模型"
+                                    "Model selection changed"
                                 );
                                 let triangles = model.triangle_count();
                                 let textures = model.textures.iter().flatten().count();
@@ -140,5 +141,5 @@ impl Loader {
 
 fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("数据不完整，无法加载")))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!(text().bad_data)))
 }

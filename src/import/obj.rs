@@ -1,3 +1,4 @@
+use crate::i18n::text;
 mod material;
 mod source;
 
@@ -36,7 +37,7 @@ pub fn load(bytes: &[u8], resources: &Resources<'_>) -> Result<Model> {
         Ok(loaded.unwrap_or_else(|| {
             warnings
                 .borrow_mut()
-                .push(format!("无法读取 OBJ 材质库 {reference}"));
+                .push(format!("{} {reference}", text().mtl_failed));
             (Vec::new(), Default::default())
         }))
     })

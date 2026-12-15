@@ -1,3 +1,4 @@
+use crate::i18n::text;
 use glam::{Mat4, Vec2, Vec3};
 
 use crate::model::Bounds;
@@ -39,14 +40,14 @@ impl View {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Perspective => "透视",
-            Self::Front => "前视",
-            Self::Back => "后视",
-            Self::Right => "右视",
-            Self::Left => "左视",
-            Self::Top => "顶视",
-            Self::Bottom => "底视",
-            Self::Orthographic => "正交",
+            Self::Perspective => text().perspective,
+            Self::Front => text().front,
+            Self::Back => text().back,
+            Self::Right => text().right,
+            Self::Left => text().left,
+            Self::Top => text().top,
+            Self::Bottom => text().bottom,
+            Self::Orthographic => text().ortho,
         }
     }
 }

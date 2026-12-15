@@ -1,3 +1,4 @@
+use model_preview::i18n::text;
 use std::{path::PathBuf, sync::Arc};
 
 use eframe::egui::*;
@@ -9,26 +10,50 @@ use model_preview::{
 
 use super::palette::{Palette, mix};
 
-pub fn install(ctx: &Context) {
+pub fn install_fonts(ctx: &Context) {
+    use model_preview::i18n::Language;
     let mut fonts = FontDefinitions::default();
+    let mut append = |name: &str, data: FontData| {
+        fonts.font_data.insert(name.into(), Arc::new(data));
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push(name.into());
+        }
+    };
+    // The small bundled subsets also cover the language menu on systems
+    // without East Asian optional fonts. Prefer the active region's glyphs.
+    let sc = (
+        "sc",
+        include_bytes!("../../assets/fonts/QuicklookUI-SC.otf").as_slice(),
+    );
+    let jp = (
+        "jp",
+        include_bytes!("../../assets/fonts/QuicklookUI-JP.otf").as_slice(),
+    );
+    let kr = (
+        "kr",
+        include_bytes!("../../assets/fonts/QuicklookUI-KR.otf").as_slice(),
+    );
+    let (subsets, names) = match Language::current() {
+        Language::Japanese => ([jp, sc, kr], ["YuGothM.ttc", "meiryo.ttc", "msgothic.ttc"]),
+        Language::Korean => ([kr, sc, jp], ["malgun.ttf", "gulim.ttc", "msyh.ttc"]),
+        _ => ([sc, jp, kr], ["msyh.ttc", "msyh.ttf", "simhei.ttf"]),
+    };
+    for (key, bytes) in subsets {
+        append(key, FontData::from_static(bytes));
+    }
     if let Some(windows) = std::env::var_os("SystemRoot").map(PathBuf::from) {
-        for name in ["msyh.ttc", "msyh.ttf", "simhei.ttf"] {
+        for name in names {
             if let Ok(data) = std::fs::read(windows.join("Fonts").join(name)) {
-                fonts
-                    .font_data
-                    .insert("system-cjk".into(), Arc::new(FontData::from_owned(data)));
-                for family in [FontFamily::Proportional, FontFamily::Monospace] {
-                    fonts
-                        .families
-                        .entry(family)
-                        .or_default()
-                        .push("system-cjk".into());
-                }
+                append("system-cjk", FontData::from_owned(data));
                 break;
             }
         }
     }
     ctx.set_fonts(fonts);
+}
+
+pub fn install(ctx: &Context) {
+    install_fonts(ctx);
     for theme in [Theme::Light, Theme::Dark] {
         ctx.style_mut_of(theme, |style| {
             style.spacing.interact_size.y = 28.0;
@@ -293,12 +318,12 @@ impl Palette {
             },
         );
         let name = match (id, icon) {
-            ("settings", _) => "设置",
-            ("view-home", _) => "恢复透视",
-            ("first", _) => "回到开头",
-            ("loop", _) => "循环播放",
-            ("play", Some(Icon::Pause)) => "暂停",
-            ("play", _) => "播放",
+            ("settings", _) => text().settings,
+            ("view-home", _) => text().home,
+            ("first", _) => text().first,
+            ("loop", _) => text().loop_tip,
+            ("play", Some(Icon::Pause)) => text().pause,
+            ("play", _) => text().play,
             _ => label,
         };
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
@@ -329,7 +354,12 @@ impl Palette {
             let center = if label.is_empty() {
                 rect.center()
             } else {
-                Pos2::new(rect.left() + 24.0, rect.center().y)
+                let width = ui
+                    .painter()
+                    .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), color)
+                    .size()
+                    .x;
+                rect.center() - vec2(width * 0.5 + 4.0, 0.0)
             };
             glyph(
                 ui.painter(),
@@ -345,7 +375,7 @@ impl Palette {
         }
         if !label.is_empty() {
             ui.painter().text(
-                rect.center() + vec2(if icon.is_some() { 11.5 } else { 0.0 }, 0.0),
+                rect.center() + vec2(if icon.is_some() { 12.5 } else { 0.0 }, 0.0),
                 Align2::CENTER_CENTER,
                 label,
                 FontId::proportional(14.0),
@@ -419,7 +449,11 @@ impl Palette {
             rect.center_bottom() - vec2(0.0, height * 0.22),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(if height < 44.0 { 12.0 } else { 13.0 }),
+            FontId::proportional(if height < 44.0 || label.chars().count() >= 5 {
+                11.5
+            } else {
+                13.0
+            }),
             color,
         );
         if enabled {
@@ -440,7 +474,7 @@ impl Palette {
                 Sense::hover()
             },
         );
-        response.widget_info(|| WidgetInfo::slider(enabled, player.time as f64, "动画时间轴"));
+        response.widget_info(|| WidgetInfo::slider(enabled, player.time as f64, text().timeline));
         if enabled && (response.clicked() || response.dragged()) {
             if let Some(cursor) = response.interact_pointer_pos() {
                 let t = ((cursor.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
@@ -474,7 +508,12 @@ impl Palette {
     }
 
     pub fn view_badge(&self, painter: &Painter, position: Pos2, label: &str) {
-        let r = Rect::from_min_size(position, vec2(57.0, 25.0));
+        let width = painter
+            .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), self.text)
+            .size()
+            .x
+            + 29.0;
+        let r = Rect::from_min_size(position, vec2(width.max(57.0), 25.0));
         painter.rect(
             r,
             4,
@@ -495,13 +534,13 @@ impl Palette {
     pub fn empty(&self, ui: &Ui, viewport: Rect) -> Response {
         let compact = viewport.width() < 680.0 || viewport.height() < 370.0;
         let size = if compact {
-            vec2(300.0, 150.0)
+            vec2(370.0, 150.0)
         } else {
-            vec2(362.0, 202.0)
+            vec2(422.0, 202.0)
         };
         let rect = Rect::from_center_size(viewport.center(), size);
         let response = ui.interact(rect, ui.id().with("empty"), Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "选择模型文件"));
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, text().choose));
         let painter = ui.painter();
         let hovered = response.hovered() || response.has_focus();
         let edge = if hovered {
@@ -535,15 +574,15 @@ impl Palette {
         painter.text(
             rect.center_top() + vec2(0.0, size.y * 0.66),
             Align2::CENTER_CENTER,
-            "拖入模型或点击打开",
-            FontId::proportional(if compact { 17.0 } else { 20.0 }),
+            text().drop,
+            FontId::proportional(if compact { 16.0 } else { 19.0 }),
             self.text,
         );
         painter.text(
             rect.center_top() + vec2(0.0, size.y * 0.83),
             Align2::CENTER_CENTER,
             model_preview::import::FORMAT_LIST,
-            FontId::proportional(14.0),
+            FontId::proportional(if compact { 12.0 } else { 14.0 }),
             self.dim,
         );
         response.on_hover_cursor(CursorIcon::PointingHand)
@@ -555,7 +594,7 @@ impl Palette {
         let mut picked = None;
         if self
             .button_at(ui, "view-home", home, Some(Icon::Home), "", false, true)
-            .on_hover_text("恢复透视（Home）")
+            .on_hover_text(text().home_tip)
             .clicked()
         {
             picked = Some(View::Perspective);
@@ -569,12 +608,12 @@ impl Palette {
             center + vec2(p.dot(right), -p.dot(up)) * scale
         };
         for (axis, sign, view, label, shade) in [
-            (2, 1.0, View::Front, "前", 0.58),
-            (2, -1.0, View::Back, "后", 0.54),
-            (0, 1.0, View::Right, "右", 0.36),
-            (0, -1.0, View::Left, "左", 0.42),
-            (1, 1.0, View::Top, "顶", 0.83),
-            (1, -1.0, View::Bottom, "底", 0.50),
+            (2, 1.0, View::Front, text().cube_front, 0.58),
+            (2, -1.0, View::Back, text().cube_back, 0.54),
+            (0, 1.0, View::Right, text().cube_right, 0.36),
+            (0, -1.0, View::Left, text().cube_left, 0.42),
+            (1, 1.0, View::Top, text().cube_top, 0.83),
+            (1, -1.0, View::Bottom, text().cube_bottom, 0.50),
         ] {
             if camera.direction[axis] * sign <= 0.001 {
                 continue;
@@ -621,14 +660,14 @@ impl Palette {
                 );
             }
         }
-        let selector = Rect::from_min_size(center + vec2(-34.0, 47.0), vec2(68.0, 26.0));
+        let selector = Rect::from_min_size(center + vec2(-55.0, 47.0), vec2(110.0, 26.0));
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(selector)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
                 ComboBox::from_id_salt("view-menu")
-                    .width(68.0)
+                    .width(110.0)
                     .selected_text(camera.view.label())
                     .show_ui(ui, |ui| {
                         for view in View::PRESETS {
@@ -714,7 +753,7 @@ impl Palette {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "松开以打开模型",
+            text().release,
             FontId::proportional(23.0),
             self.accent,
         );

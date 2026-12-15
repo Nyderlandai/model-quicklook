@@ -1,3 +1,4 @@
+use crate::i18n::text;
 use std::{borrow::Cow, collections::HashMap, fs};
 
 use anyhow::{Context, Result};
@@ -19,7 +20,7 @@ pub fn load(bytes: &[u8], resources: &Resources<'_>) -> Result<Model> {
             ..Default::default()
         },
     )
-    .map_err(|error| anyhow::anyhow!("FBX 格式无效或版本不兼容：{}", error.description))?;
+    .map_err(|error| anyhow::anyhow!("Invalid or unsupported FBX. {}", error.description))?;
     let mut model = Model::new();
     let mut textures = HashMap::new();
     for source in &scene.materials {
@@ -72,7 +73,7 @@ pub fn load(bytes: &[u8], resources: &Resources<'_>) -> Result<Model> {
                 } else {
                     filename
                 };
-                let embedded = if texture.content.is_empty() {
+                let embedded: &[u8] = if texture.content.is_empty() {
                     texture
                         .video
                         .as_deref()
@@ -86,7 +87,7 @@ pub fn load(bytes: &[u8], resources: &Resources<'_>) -> Result<Model> {
                         .resolve(name)
                         .and_then(|path| fs::read(path).ok())
                         .map(Cow::Owned)
-                        .context("找不到 FBX 贴图")
+                        .context(text().not_found)
                 } else {
                     Ok(Cow::Borrowed(embedded))
                 };
@@ -241,7 +242,9 @@ pub fn load(bytes: &[u8], resources: &Resources<'_>) -> Result<Model> {
                 ..Default::default()
             },
         )
-        .map_err(|error| anyhow::anyhow!("FBX 动画无法转换：{}", error.description))?;
+        .map_err(|error| {
+            anyhow::anyhow!("FBX animation conversion failed. {}", error.description)
+        })?;
         let start = baked.playback_time_begin;
         let mut tracks = Vec::new();
         for node in &baked.nodes {
@@ -271,7 +274,7 @@ pub fn load(bytes: &[u8], resources: &Resources<'_>) -> Result<Model> {
         if !tracks.is_empty() && baked.playback_duration > 0.0 {
             let name = stack.element.name.as_ref().trim();
             let name = if name.is_empty() {
-                format!("动画 {}", index + 1)
+                format!("{} {}", text().clip, index + 1)
             } else {
                 name.to_owned()
             };
@@ -283,9 +286,7 @@ pub fn load(bytes: &[u8], resources: &Resources<'_>) -> Result<Model> {
         }
     }
     if !scene.blend_deformers.is_empty() {
-        model
-            .warnings
-            .push("此 FBX 含形态键，当前仅预览节点和骨骼变形".into());
+        model.warnings.push(text().morph.into());
     }
     Ok(model)
 }

@@ -1,10 +1,12 @@
 """Run the native Release viewport on Windows and check rendered pixels with Pillow."""
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
 import struct
 import subprocess
+import zipfile
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -106,13 +108,15 @@ def scene(path, panels, image=None, samplers=None, animated=False, joint_scale=N
     )
 
 
-def capture(exe, directory, name, *, source=None, at=0, overlay=False, replacements=()):
+def capture(exe, directory, name, *, source=None, at=0, overlay=False, replacements=(), language=None):
     png = directory / f"{name}.png"
     png.unlink(missing_ok=True)
     model = directory / (source or name)
     if not model.suffix:
         model = model.with_suffix(".glb")
     env = os.environ.copy()
+    if language:
+        env["MODEL_PREVIEW_CAPTURE_LANGUAGE"] = language
     env["MODEL_PREVIEW_CAPTURE_MODE"] = "overlay" if overlay else ""
     env.pop("MODEL_PREVIEW_CAPTURE_RELINK", None)
     if replacements:
@@ -148,7 +152,7 @@ def verify_relink(exe, directory, colors):
     invalid.write_bytes(b"not an image")
     replacement = directory / "replacement.png"
     failed = capture(exe, directory, "relink-failed", source="relink",
-                     at=.42, replacements=[invalid])
+                     at=.42, replacements=[invalid], language="en")
     restored = capture(exe, directory, "relink-retried", source="relink",
                        at=.42, replacements=[invalid, replacement])
     before, after = [
@@ -156,7 +160,12 @@ def verify_relink(exe, directory, colors):
         for name in ("failed", "retried")
     ]
     assert before["textures"] == 0 and len(before["missing_textures"]) == 1
-    assert "所选贴图不可用" in before["missing_textures"][0]
+    assert before["missing_textures"][0].startswith("Cannot use this texture")
+    for lang, message in (("zh-CN", "所选贴图不可用"), ("ja", "このテクスチャは使用できません"),
+                          ("ko", "이 텍스처를 사용할 수 없습니다")):
+        capture(exe, directory, "relink-" + lang, source="relink", replacements=[invalid], language=lang)
+        info = json.loads((directory / f"relink-{lang}.json").read_text(encoding="utf-8"))
+        assert info["missing_textures"][0].startswith(message)
     assert after["textures"] == 1 and not after["missing_textures"]
     assert abs(before["time"] - .42) < 1e-6
     for field in ("time", "camera_target", "camera_position", "meshes", "triangles"):
@@ -220,6 +229,53 @@ def verify_formats(exe, directory, colors):
         else:
             assert abs(meta["time"] - .25) < 1e-6
             assert all(color_count(image, color) > 500 for color in colors)
+
+
+def verify_static_formats(exe, directory):
+    # Use the same square in each file's native up axis.
+    (directory / "square.off").write_text("OFF\n4 1 0\n-1 -1 0\n1 -1 0\n1 1 0\n-1 1 0\n4 0 1 2 3\n",
+                                           encoding="ascii")
+    (directory / "square.dae").write_text(
+        '<COLLADA><library_geometries><geometry id="g"><mesh>'
+        '<source id="s"><float_array count="12">-1 -1 0 1 -1 0 1 1 0 -1 1 0</float_array>'
+        '<technique_common><accessor count="4" stride="3"/></technique_common></source>'
+        '<vertices id="v"><input semantic="POSITION" source="#s"/></vertices>'
+        '<triangles count="2"><input semantic="VERTEX" source="#v"/><p>0 1 2 0 2 3</p></triangles>'
+        '</mesh></geometry></library_geometries></COLLADA>', encoding="ascii")
+    corners = [(-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1)]
+
+    def chunk(tag, content):
+        return struct.pack("<HI", tag, len(content)+6) + content
+
+    points = struct.pack("<H12f", 4, *sum(corners, ()))
+    faces = struct.pack("<9H", 2, 0, 1, 2, 7, 0, 2, 3, 7)
+    mesh = chunk(0x4100, chunk(0x4110, points) + chunk(0x4120, faces))
+    (directory / "square.3ds").write_bytes(chunk(0x4d4d, chunk(0x3d3d, chunk(0x4000, b"test\0" + mesh))))
+    with zipfile.ZipFile(directory / "square.3mf", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("3D/3dmodel.model",
+                         '<model><resources><object id="1"><mesh><vertices>'
+                         + ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in corners)
+                         + '</vertices><triangles><triangle v1="0" v2="1" v3="2"/>'
+                         '<triangle v1="0" v2="2" v3="3"/></triangles></mesh></object>'
+                         '</resources><build><item objectid="1"/></build></model>')
+    labels = set()
+    for ext, language in zip(("off", "dae", "3ds", "3mf"), ("en", "zh-CN", "ja", "ko")):
+        name = f"square-{ext}"
+        img = capture(exe, directory, name, source=f"square.{ext}", language=language)
+        info = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
+        assert info["triangles"] == 2 and info["language"] == language
+        assert max(abs(v) for v in info["camera_target"]) < 1e-5
+        assert min(ImageStat.Stat(patch(img)).mean) > 110, (ext, "no visible model")
+        scale = img.width / 1280
+        labels.add(img.crop(tuple(round(x * scale) for x in (48, 12, 141, 47))).tobytes())
+    assert len(labels) == 4, "Open button should render differently in each language"
+    primary = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x03ff
+    expected = {4: "zh-CN", 17: "ja", 18: "ko"}.get(primary, "en")
+    for choice, result in (("auto", expected), ("en", "en")):
+        name = "language-" + choice
+        capture(exe, directory, name, source="square.off", language=choice)
+        info = json.loads((directory / (name + ".json")).read_text(encoding="utf-8"))
+        assert info["language"] == result, (choice, info["language"], result)
 
 
 def verify(exe, directory):
@@ -299,7 +355,8 @@ def verify(exe, directory):
     verify_relink(exe, directory, colors)
     verify_obj(exe, directory, colors)
     verify_formats(exe, directory, colors)
-    print("GPU checks passed: sampling, mipmaps, mirroring, overlay, GLB/OBJ relink, STL, PLY and glTF")
+    verify_static_formats(exe, directory)
+    print("GPU checks passed: sampling, mipmaps, mirroring, overlay, GLB/OBJ relink, STL, PLY, glTF, 3MF, DAE, 3DS, OFF and four languages with Windows detection")
 
 
 if __name__ == "__main__":

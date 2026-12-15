@@ -1,3 +1,4 @@
+use crate::i18n::text;
 use std::borrow::Cow;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -99,7 +100,7 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
                             .chars()
                             .take(120)
                             .collect::<String>();
-                        format!("无法读取 glTF 数据文件「{name}」，请将它和模型一起打开")
+                        format!("{}  {name}", text().buffer_failed)
                     })?)
                 }
             };
@@ -182,13 +183,13 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
                 let bytes = get_buffer(view.buffer())
                     .and_then(|data| data.get(start..start.saturating_add(view.length())));
                 (
-                    image.name().unwrap_or("内嵌图片"),
-                    bytes.map(Cow::Borrowed).context("图片缓冲区无效"),
+                    image.name().unwrap_or(text().embedded),
+                    bytes.map(Cow::Borrowed).context(text().invalid_texture),
                 )
             }
             gltf::image::Source::Uri { uri, mime_type: _ } => (
                 if uri.starts_with("data:") {
-                    image.name().unwrap_or("内嵌图片")
+                    image.name().unwrap_or(text().embedded)
                 } else {
                     uri
                 },
@@ -456,14 +457,8 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
                     list.map(|v| Vec4::new(v[0], v[1], v[2], 0.0)).collect(),
                 ),
                 ReadOutputs::MorphTargetWeights(_) => {
-                    if !model
-                        .warnings
-                        .iter()
-                        .any(|warning| warning.contains("形态键"))
-                    {
-                        model
-                            .warnings
-                            .push("此模型含形态键动画，当前仅播放节点和骨骼动画".into());
+                    if !model.warnings.iter().any(|warning| warning == text().morph) {
+                        model.warnings.push(text().morph.into());
                     }
                     continue;
                 }
@@ -496,7 +491,7 @@ pub fn load(bytes: &[u8], resources: Option<&Resources<'_>>) -> Result<Model> {
                 .name()
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("动画 {}", animation.index() + 1));
+                .unwrap_or_else(|| format!("{} {}", text().clip, animation.index() + 1));
             model.clips.push(Clip {
                 name,
                 duration,

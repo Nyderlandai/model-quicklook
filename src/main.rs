@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+use model_preview::i18n::text;
 
 mod appearance;
 mod render;
@@ -44,6 +45,15 @@ fn main() -> eframe::Result {
         }
     }
     let started = Instant::now();
+    #[cfg(windows)]
+    {
+        let language = capture
+            .as_ref()
+            .and_then(|_| std::env::var("MODEL_PREVIEW_CAPTURE_LANGUAGE").ok())
+            .map(|code| shell::LanguageChoice::from_code(&code))
+            .unwrap_or_else(shell::language);
+        language.resolve().activate();
+    }
     let mut setup = egui_wgpu::WgpuSetupCreateNew::default();
     let base_descriptor = setup.device_descriptor;
     setup.device_descriptor = Arc::new(move |adapter| {
@@ -81,7 +91,7 @@ fn main() -> eframe::Result {
         }));
     }
     let result = eframe::run_native(
-        "模型快览",
+        text().title,
         native,
         Box::new(move |cc| {
             Ok(Box::new(ui::App::new(
@@ -94,7 +104,7 @@ fn main() -> eframe::Result {
             let _ = std::fs::write(path, error.to_string());
         } else {
             rfd::MessageDialog::new()
-                .set_title("模型快览")
+                .set_title(text().title)
                 .set_description(error.to_string())
                 .set_level(rfd::MessageLevel::Error)
                 .show();

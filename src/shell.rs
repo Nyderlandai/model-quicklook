@@ -4,7 +4,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use model_preview::import::MODEL_EXTENSIONS;
+use model_preview::{
+    i18n::{Language, text},
+    import::MODEL_EXTENSIONS,
+};
 use windows::{
     Win32::UI::{
         Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellExecuteW},
@@ -27,11 +30,61 @@ const SERVER: &str =
 pub const CACHE_OPTIONS: [u32; 5] = [0, 64, 128, 256, 512];
 
 pub struct Settings {
+    pub language: LanguageChoice,
     pub installed: bool,
     pub thumbnails: bool,
     pub preview_count: usize,
     pub formats: Vec<bool>,
     pub cache_mb: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageChoice {
+    Auto,
+    Manual(Language),
+}
+
+impl LanguageChoice {
+    pub fn from_code(code: &str) -> Self {
+        if code.eq_ignore_ascii_case("auto") {
+            Self::Auto
+        } else {
+            Self::Manual(Language::from_code(code))
+        }
+    }
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Manual(lang) => lang.code(),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => text().auto,
+            Self::Manual(lang) => lang.name(),
+        }
+    }
+
+    pub fn resolve(self) -> Language {
+        match self {
+            Self::Manual(lang) => lang,
+            Self::Auto => windows_language(unsafe {
+                windows::Win32::Globalization::GetUserDefaultUILanguage()
+            }),
+        }
+    }
+}
+
+fn windows_language(id: u16) -> Language {
+    // PRIMARYLANGID removes the region bits. All Chinese regions use our zh-CN catalog.
+    match id & 0x03ff {
+        0x04 => Language::Chinese,
+        0x11 => Language::Japanese,
+        0x12 => Language::Korean,
+        _ => Language::English,
+    }
 }
 
 struct Registry {
@@ -62,6 +115,18 @@ impl Registry {
         }
     }
 
+    fn language(&self) -> LanguageChoice {
+        LanguageChoice::from_code(&read(&self.user, PREFS, "Language").unwrap_or_default())
+    }
+
+    fn save_language(&self, lang: LanguageChoice) -> Result<()> {
+        self.user
+            .create_subkey(PREFS)?
+            .0
+            .set_value("Language", &lang.code())?;
+        Ok(())
+    }
+
     fn preference(&self, name: &str) -> Option<u32> {
         self.user.open_subkey(PREFS).ok()?.get_value(name).ok()
     }
@@ -81,6 +146,7 @@ impl Registry {
             .filter(|ext| read(&self.user, &preview_key(ext), "").as_deref() == Some(THUMBNAIL))
             .count();
         Settings {
+            language: self.language(),
             installed,
             thumbnails: installed && self.preference("Thumbnails").unwrap_or(1) != 0,
             preview_count,
@@ -189,11 +255,11 @@ impl Registry {
         };
         set(SERVER, "", dll.to_str().context("缩略图组件路径无效")?)?;
         set(SERVER, "ThreadingModel", "Apartment")?;
-        set(CAPABILITIES, "ApplicationName", "模型快览")?;
+        set(CAPABILITIES, "ApplicationName", "Model Quicklook")?;
         set(
             CAPABILITIES,
             "ApplicationDescription",
-            "预览三维模型、材质与动画",
+            "Preview 3D models, materials and animations",
         )?;
         set(
             CAPABILITIES,
@@ -203,7 +269,7 @@ impl Registry {
         set(REGISTERED, APP, CAPABILITIES)?;
         for ext in MODEL_EXTENSIONS {
             let prog = format!(r"Software\Classes\{APP}.{ext}");
-            set(&prog, "", &format!("{} 三维模型", ext.to_ascii_uppercase()))?;
+            set(&prog, "", &format!("{} 3D model", ext.to_ascii_uppercase()))?;
             set(
                 &format!(r"{prog}\DefaultIcon"),
                 "",
@@ -272,7 +338,7 @@ impl Registry {
             self.remove_values(
                 &tx,
                 &prog,
-                &[("", &format!("{} 三维模型", ext.to_ascii_uppercase()))],
+                &[("", &format!("{} 3D model", ext.to_ascii_uppercase()))],
             )?;
         }
         if owns_app {
@@ -281,8 +347,11 @@ impl Registry {
                 &tx,
                 CAPABILITIES,
                 &[
-                    ("ApplicationName", "模型快览"),
-                    ("ApplicationDescription", "预览三维模型、材质与动画"),
+                    ("ApplicationName", "Model Quicklook"),
+                    (
+                        "ApplicationDescription",
+                        "Preview 3D models, materials and animations",
+                    ),
                     ("ApplicationIcon", &icon),
                 ],
             )?;
@@ -299,7 +368,7 @@ impl Registry {
                     .default_program(ext)
                     .is_some_and(|v| v.eq_ignore_ascii_case(&format!("{APP}.{ext}")))
             {
-                anyhow::bail!("请先在 Windows 中更改 .{ext} 的默认应用");
+                anyhow::bail!("{} (.{ext})", text().change_default);
             }
             self.configure_format(&tx, ext, enabled)?;
             format!("Format.{ext}")
@@ -314,6 +383,14 @@ impl Registry {
         tx.commit()?;
         Ok(())
     }
+}
+
+pub fn language() -> LanguageChoice {
+    Registry::current().language()
+}
+
+pub fn set_language(lang: LanguageChoice) -> Result<()> {
+    Registry::current().save_language(lang)
 }
 
 pub fn settings() -> Settings {
@@ -343,7 +420,7 @@ pub fn set_cache_mb(mb: u32) -> Result<()> {
 
 pub fn change_registration(format: Option<&str>, enabled: bool) -> Result<()> {
     let registry = Registry::current();
-    ensure!(registry.read_settings().installed, "请安装当前版本后再设置");
+    ensure!(registry.read_settings().installed, text().install);
     registry.change(format, enabled)?;
     associations_changed();
     Ok(())
@@ -364,10 +441,7 @@ pub fn default_apps() -> Result<()> {
             SW_SHOWNORMAL,
         )
     };
-    ensure!(
-        result.0 as isize > 32,
-        "请在 Windows 设置中打开「应用 → 默认应用」"
-    );
+    ensure!(result.0 as isize > 32, text().apps_hint);
     Ok(())
 }
 
@@ -438,6 +512,45 @@ mod tests {
     impl Drop for TestRoot {
         fn drop(&mut self) {
             let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn language_is_per_user_and_defaults_to_english() -> Result<()> {
+        let root = TestRoot(format!(
+            r"Software\ModelQuicklookLangTest-{}",
+            std::process::id()
+        ));
+        let user = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&root.0)?.0;
+        let classes = user.create_subkey(r"Software\Classes")?.0;
+        let registry = Registry { user, classes };
+        assert_eq!(
+            registry.language(),
+            LanguageChoice::Manual(Language::English)
+        );
+        registry.save_language(LanguageChoice::Auto)?;
+        assert_eq!(registry.read_settings().language, LanguageChoice::Auto);
+        assert_eq!(
+            registry.language().resolve(),
+            windows_language(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() })
+        );
+        for lang in Language::ALL {
+            registry.save_language(LanguageChoice::Manual(lang))?;
+            assert_eq!(registry.language().resolve(), lang);
+        }
+        assert!(registry.preference("Thumbnails").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn windows_display_language_uses_region_independent_fallbacks() {
+        for id in [0x0804, 0x1004, 0x0404, 0x0c04] {
+            assert_eq!(windows_language(id), Language::Chinese);
+        }
+        assert_eq!(windows_language(0x0411), Language::Japanese);
+        assert_eq!(windows_language(0x0412), Language::Korean);
+        for id in [0, 0x0409, 0x0809, 0x040c] {
+            assert_eq!(windows_language(id), Language::English);
         }
     }
 

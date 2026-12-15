@@ -186,3 +186,182 @@ fn gltf_resolves_companions_and_data_uris_while_shell_uses_only_the_stream() {
         1
     );
 }
+
+fn check_both(
+    dir: &Fixture,
+    filename: &str,
+    bytes: &[u8],
+    triangles: usize,
+) -> model_preview::model::Model {
+    let file = dir.file(filename, bytes);
+    assert!(import::is_model(&file));
+    let model = import::load(&file, &[]).unwrap();
+    let thumbnail = import::load_thumbnail_mesh(bytes).unwrap().unwrap();
+    for mesh in [&model, &thumbnail] {
+        assert_eq!(mesh.triangle_count(), triangles);
+        assert!(mesh.bounds.valid());
+    }
+    assert!(import::load(&dir.file(filename, &bytes[..bytes.len() / 2]), &[]).is_err());
+    model
+}
+
+#[test]
+fn off_accepts_comments_color_normals_and_concave_faces() {
+    let dir = Fixture::new("off");
+    let data = b"\xef\xbb\xbf# test\nCNOFF 5 1 0\n0 0 0 0 0 2 255 0 0 255\n2 0 0 0 0 2 0 1 0\n2 2 0 0 0 2 1 1 1\n1 1 0 0 0 2 0 1 1\n0 2 0 0 0 2 1 1 0\n5 0 1 2 3 4 # face\n";
+    let model = check_both(&dir, "colors.OfF", data, 3);
+    assert_eq!(model.meshes[0].vertices[0].color, [1., 0., 0., 1.]);
+    assert_eq!(model.meshes[0].vertices[1].normal, [0., 0., 1.]);
+    let bad = b"OFF\n3 1 0\n0 0 0\n0 1 0\n1 1 0\n3 0 1 3\n";
+    assert!(import::load_thumbnail_mesh(bad).unwrap().is_err());
+}
+
+fn chunk(id: u16, body: &[u8]) -> Vec<u8> {
+    [
+        id.to_le_bytes().as_slice(),
+        &(body.len() as u32 + 6).to_le_bytes(),
+        body,
+    ]
+    .concat()
+}
+
+#[test]
+fn studio_reads_materials_after_geometry_and_keeps_thumbnails_self_contained() {
+    let dir = Fixture::new("3ds");
+    let mut points = 3u16.to_le_bytes().to_vec();
+    for n in [0f32, 0., 0., 1., 0., 0., 0., 0., 2.] {
+        points.extend(n.to_le_bytes());
+    }
+    let mut face = vec![1, 0, 0, 0, 1, 0, 2, 0, 7, 0];
+    face.extend(chunk(0x4130, b"red\0\x01\0\0\0"));
+    let mesh = chunk(
+        0x4100,
+        &[chunk(0x4110, &points), chunk(0x4120, &face)].concat(),
+    );
+    let object = chunk(0x4000, &[b"part\0".as_slice(), &mesh].concat());
+    let material = chunk(
+        0xafff,
+        &[
+            chunk(0xa000, b"red\0"),
+            chunk(0xa020, &chunk(0x11, &[255, 0, 0])),
+            chunk(0xa200, &chunk(0xa300, b"missing.png\0")),
+        ]
+        .concat(),
+    );
+    let data = chunk(0x4d4d, &chunk(0x3d3d, &[object, material].concat()));
+    let model = check_both(&dir, "mesh.3DS", &data, 1);
+    assert_eq!(
+        model.materials[model.meshes[0].material].color,
+        [1., 0., 0., 1.]
+    );
+    assert!((model.bounds.max.y - 2.).abs() < 1e-5);
+    assert_eq!(model.missing_textures[0].name, "missing.png");
+    assert!(
+        import::load_thumbnail_mesh(&data)
+            .unwrap()
+            .unwrap()
+            .textures
+            .is_empty()
+    );
+    assert!(
+        import::load_thumbnail_mesh(b"MM\x01\0\0\0")
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn collada_resolves_offsets_uvs_materials_and_nested_node_transforms() {
+    let dir = Fixture::new("dae");
+    let dae = r##"<?xml version="1.0"?><COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema">
+    <asset><up_axis>Z_UP</up_axis></asset>
+    <library_geometries><geometry id="g"><mesh>
+    <source id="p"><float_array count="12">0 0 0 1 0 0 1 1 0 0 1 0</float_array>
+    <technique_common><accessor count="4" stride="3"/></technique_common></source>
+    <source id="t"><float_array count="8">0 0 1 0 1 1 0 1</float_array>
+    <technique_common><accessor count="4" stride="2"/></technique_common></source>
+    <vertices id="v"><input semantic="POSITION" source="#p"/></vertices>
+    <polylist count="1" material="paint"><input semantic="VERTEX" offset="1" source="#v"/>
+    <input semantic="TEXCOORD" source="#t" offset="0"/><vcount>4</vcount><p>3 0 2 1 1 2 0 3</p></polylist>
+    </mesh></geometry></library_geometries>
+    <library_images><image id="im"><init_from>test.png</init_from></image></library_images>
+    <library_effects><effect id="e"><profile_COMMON><technique><lambert><diffuse>
+    <texture texture="im"/></diffuse></lambert></technique></profile_COMMON></effect></library_effects>
+    <library_materials><material id="mat"><instance_effect url="#e"/></material></library_materials>
+    <library_visual_scenes><visual_scene id="s"><node><translate>1 0 2</translate><node>
+    <matrix>1 0 0 3 0 1 0 0 0 0 1 0 0 0 0 1</matrix>
+    <instance_geometry url="#g"><bind_material><technique_common><instance_material symbol="paint" target="#mat"/>
+    </technique_common></bind_material></instance_geometry></node></node></visual_scene></library_visual_scenes>
+    <scene><instance_visual_scene url="#s"/></scene></COLLADA>"##;
+    dir.file("test.png", include_bytes!("../assets/model-quicklook.png"));
+    let model = check_both(&dir, "model.DAE", dae.as_bytes(), 2);
+    assert_eq!(model.textures.len(), 1);
+    assert!(model.missing_textures.is_empty());
+    assert_eq!(model.meshes[0].vertices[0].uv, [0., 0.]);
+    assert!((model.bounds.min.x - 4.).abs() < 1e-5 && (model.bounds.min.y - 2.).abs() < 1e-5);
+    assert!(
+        import::load_thumbnail_mesh(dae.as_bytes())
+            .unwrap()
+            .unwrap()
+            .textures
+            .is_empty()
+    );
+    for invalid in [
+        dae.replace("3 0 2 1", "3 8 2 1"),
+        dae.replace("offset=\"1\"", "offset=\"9999999999999\""),
+    ] {
+        assert!(
+            import::load_thumbnail_mesh(invalid.as_bytes())
+                .unwrap()
+                .is_err()
+        );
+    }
+}
+
+fn package(parts: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for &(name, body) in parts {
+        zip.start_file(
+            name,
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated),
+        )
+        .unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn three_mf_resolves_package_components_colors_and_only_build_items() {
+    let dir = Fixture::new("3mf");
+    let rels = r#"<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/start.model"/></Relationships>"#;
+    let top = r#"<model xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"><resources>
+        <object id="1"><components><component objectid="2" p:path="/3D/parts/detail.model"
+        transform="1 0 0 0 1 0 0 0 1 5 0 0"/></components></object>
+        </resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 4"/></build></model>"#;
+    let detail = r##"<model><resources><basematerials id="3"><base name="red" displaycolor="#ff0000"/></basematerials>
+        <object id="2" pid="3" pindex="0"><mesh><vertices>
+        <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
+        </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>
+        <object id="4"><components><component objectid="2"/></components></object></resources></model>"##;
+    let data = package(&[
+        ("_rels/.rels", rels),
+        ("3D/parts/detail.model", detail),
+        ("3D/start.model", top),
+    ]);
+    let model = check_both(&dir, "multi.3MF", &data, 1);
+    assert_eq!(model.meshes[0].vertices[0].color, [1., 0., 0., 1.]);
+    assert!((model.bounds.min.x - 5.).abs() < 1e-5 && (model.bounds.min.y - 4.).abs() < 1e-5);
+    let cycle = r#"<model><resources><object id="1"><components><component objectid="1"/></components>
+       </object></resources><build><item objectid="1"/></build></model>"#;
+    for invalid in [
+        cycle.to_owned(),
+        top.replace("/3D/parts/detail.model", "../../other.model"),
+        detail.replace("v3=\"2\"", "v3=\"9\""),
+    ] {
+        let bytes = package(&[("3D/3dmodel.model", &invalid)]);
+        assert!(import::load_thumbnail_mesh(&bytes).unwrap().is_err());
+    }
+}

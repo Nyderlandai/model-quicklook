@@ -1,3 +1,4 @@
+use model_preview::i18n::{Language, text};
 use std::sync::mpsc;
 
 use anyhow::Result;
@@ -38,10 +39,7 @@ impl SettingsPanel {
     fn register(&mut self, ext: Option<&str>, enabled: bool) {
         self.feedback = match shell::change_registration(ext, enabled) {
             Err(e) => Some((true, format!("{e:#}"))),
-            Ok(()) if ext.is_none() && !enabled => Some((
-                false,
-                "已停止生成预览图。Windows 可能仍显示以前缓存的图片。".into(),
-            )),
+            Ok(()) if ext.is_none() && !enabled => Some((false, text().disabled_hint.into())),
             Ok(()) => None,
         };
         self.state = shell::settings();
@@ -49,8 +47,8 @@ impl SettingsPanel {
 
     fn refresh_files(&mut self, ctx: &Context) {
         let Some(paths) = rfd::FileDialog::new()
-            .set_title("选择需要重新生成预览图的模型")
-            .add_filter("三维模型", MODEL_EXTENSIONS)
+            .set_title(text().choose_refresh)
+            .add_filter(text().models, MODEL_EXTENSIONS)
             .pick_files()
             .filter(|v| !v.is_empty())
         else {
@@ -76,15 +74,17 @@ impl SettingsPanel {
     fn poll(&mut self) {
         if let Some((total, receiver)) = &self.refresh {
             let result = match receiver.try_recv() {
-                Ok(Ok(n)) if n == *total => (false, format!("已刷新 {n} 个模型的预览图。")),
+                Ok(Ok(n)) if n == *total => (false, format!("{}  {n}", text().refreshed)),
                 Ok(Ok(n)) => (
                     true,
-                    format!("已刷新 {n} / {total} 个。请检查文件大小、外部依赖和格式。"),
+                    format!(
+                        "{}  {n} / {total}   {}",
+                        text().refreshed,
+                        text().check_files
+                    ),
                 ),
                 Ok(Err(e)) => (true, format!("{e:#}")),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    (true, "预览图刷新任务已中断。".to_owned())
-                }
+                Err(mpsc::TryRecvError::Disconnected) => (true, text().interrupted.to_owned()),
                 Err(mpsc::TryRecvError::Empty) => return,
             };
             self.feedback = Some(result);
@@ -111,15 +111,16 @@ impl SettingsPanel {
                 ui.horizontal(|ui| {
                     let (icon, _) = ui.allocate_exact_size(Vec2::splat(29.0), Sense::hover());
                     glyph(ui.painter(), icon.center(), 11.0, Icon::Settings, p.accent);
-                    ui.label(RichText::new("设置").size(21.0).strong());
+                    ui.label(RichText::new(text().settings).size(21.0).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .button(RichText::new("×").size(18.0))
-                            .on_hover_text("关闭设置（Esc）")
+                            .on_hover_text(text().close_settings)
                             .clicked()
                         {
                             self.open = false;
                         }
+                        self.language(ui);
                     });
                 });
                 ui.add_space(6.0);
@@ -129,14 +130,7 @@ impl SettingsPanel {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = if size.y >= 560.0 { 10.0 } else { 7.0 };
                         if !self.state.installed {
-                            ui.label(
-                                RichText::new(concat!(
-                                    "安装 ",
-                                    env!("CARGO_PKG_VERSION"),
-                                    " 后可管理文件关联和资源管理器预览图。"
-                                ))
-                                .color(p.accent),
-                            );
+                            ui.label(RichText::new(text().install).color(p.accent));
                         }
                         self.associations(ui, p);
                         self.previews(ui, p);
@@ -155,25 +149,51 @@ impl SettingsPanel {
         }
     }
 
+    fn language(&mut self, ui: &mut Ui) {
+        let mut selected = self.state.language;
+        let response = ComboBox::from_id_salt("interface-language")
+            .width(172.0)
+            .selected_text(selected.name())
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut selected, shell::LanguageChoice::Auto, text().auto);
+                for lang in Language::ALL {
+                    ui.selectable_value(
+                        &mut selected,
+                        shell::LanguageChoice::Manual(lang),
+                        lang.name(),
+                    );
+                }
+            });
+        response.response.on_hover_text(text().language);
+        if selected != self.state.language {
+            self.state.language = selected;
+            selected.resolve().activate();
+            self.feedback = shell::set_language(selected)
+                .err()
+                .map(|e| (true, format!("{} {e}", text().language_fail)));
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::Title(text().title.into()));
+            super::style::install_fonts(ui.ctx());
+            ui.ctx().request_repaint();
+        }
+        ui.label(text().language);
+    }
+
     fn associations(&mut self, ui: &mut Ui, p: &Palette) {
-        heading(ui, "文件关联", p, |ui| {
+        heading(ui, text().associations, p, |ui| {
             if ui
-                .add_enabled(self.state.installed, Button::new("默认应用  ↗"))
-                .on_hover_text("打开 Windows 默认应用设置")
+                .add_enabled(self.state.installed, Button::new(text().defaults))
+                .on_hover_text(text().defaults_tip)
                 .clicked()
                 && let Err(e) = shell::default_apps()
             {
                 self.feedback = Some((true, e.to_string()));
             }
         });
-        hint(
-            ui,
-            "勾选要加入「打开方式」的格式。要设为双击打开，请在 Windows 中选择默认应用。",
-            p,
-        );
+        hint(ui, text().association_hint, p);
         ui.add_enabled_ui(self.state.installed, |ui| {
-            ui.horizontal(|ui| {
-                let n = MODEL_EXTENSIONS.len() as f32;
+            ui.horizontal_wrapped(|ui| {
+                let n = MODEL_EXTENSIONS.len().min(5) as f32;
                 let width =
                     ((ui.available_width() - (n - 1.0) * ui.spacing().item_spacing.x) / n).floor();
                 for (idx, &ext) in MODEL_EXTENSIONS.iter().enumerate() {
@@ -236,16 +256,11 @@ impl SettingsPanel {
     fn previews(&mut self, ui: &mut Ui, p: &Palette) {
         let on = self.state.thumbnails;
         let busy = self.refresh.is_some();
-        heading(ui, "资源管理器预览图", p, |ui| {
+        heading(ui, text().previews, p, |ui| {
             ui.add_enabled_ui(self.state.installed && !busy, |ui| {
                 let (r, response) = ui.allocate_exact_size(vec2(42.0, 23.0), Sense::click());
                 response.widget_info(|| {
-                    WidgetInfo::selected(
-                        WidgetType::Checkbox,
-                        ui.is_enabled(),
-                        on,
-                        "资源管理器预览图",
-                    )
+                    WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, text().previews)
                 });
                 let (fill, knob) = if on {
                     p.play_button(response.hovered())
@@ -264,35 +279,28 @@ impl SettingsPanel {
                     r.left() + 11.5
                 };
                 ui.painter().circle_filled(pos2(x, r.center().y), 8.0, knob);
-                if response
-                    .on_hover_text("在大图标和超大图标视图中显示模型")
-                    .clicked()
-                {
+                if response.on_hover_text(text().previews_tip).clicked() {
                     self.register(None, !on);
                 }
                 let label = if !self.state.installed {
-                    "未安装"
+                    text().not_installed
                 } else if on {
-                    "已开启"
+                    text().enabled
                 } else {
-                    "已关闭"
+                    text().disabled
                 };
                 hint(ui, label, p);
             });
         });
-        hint(
-            ui,
-            "在大图标和超大图标中显示模型。glTF 须内嵌网格，PLY 须包含多边形面。",
-            p,
-        );
+        hint(ui, text().previews_hint, p);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
                     on && !busy,
                     Button::new(if busy {
-                        "正在刷新…"
+                        text().refreshing
                     } else {
-                        "选择文件刷新"
+                        text().refresh
                     }),
                 )
                 .clicked()
@@ -302,12 +310,12 @@ impl SettingsPanel {
             if on {
                 let count = self.state.preview_count;
                 let total = MODEL_EXTENSIONS.len();
-                let suffix = if count < total {
-                    " · 其他格式保留原处理器"
-                } else {
-                    ""
-                };
-                hint(ui, &format!("已注册 {count} / {total} 种格式{suffix}"), p);
+                let suffix = if count < total { text().preserved } else { "" };
+                hint(
+                    ui,
+                    &format!("{} {count} / {total}{suffix}", text().registered),
+                    p,
+                );
             }
         });
     }
@@ -315,13 +323,13 @@ impl SettingsPanel {
     fn cache_settings(&mut self, ui: &mut Ui, p: &Palette, cache: &TextureCache) {
         let label = |n| {
             if n == 0 {
-                "关闭".into()
+                text().off.into()
             } else {
                 format!("{n} MiB")
             }
         };
         let mut limit = self.state.cache_mb;
-        heading(ui, "贴图缓存", p, |ui| {
+        heading(ui, text().cache, p, |ui| {
             ComboBox::from_id_salt("texture-limit")
                 .width(98.0)
                 .selected_text(label(limit))
@@ -330,7 +338,7 @@ impl SettingsPanel {
                         ui.selectable_value(&mut limit, size, label(size));
                     }
                 });
-            hint(ui, "内存上限", p);
+            hint(ui, text().memory, p);
         });
         if limit != self.state.cache_mb {
             match shell::set_cache_mb(limit) {
@@ -339,14 +347,10 @@ impl SettingsPanel {
                     cache.set_limit(limit as usize * MIB);
                     self.feedback = None;
                 }
-                Err(e) => self.feedback = Some((true, format!("无法保存缓存设置。{e}"))),
+                Err(e) => self.feedback = Some((true, format!("{} {e}", text().save_failed))),
             }
         }
-        hint(
-            ui,
-            "重复打开模型时复用已解码的贴图。关闭程序后自动释放，不占硬盘。",
-            p,
-        );
+        hint(ui, text().cache_hint, p);
         let (count, bytes) = cache.usage();
         let mb = bytes as f32 / MIB as f32;
         let fraction = mb / self.state.cache_mb.max(1) as f32;
@@ -357,14 +361,18 @@ impl SettingsPanel {
                 .desired_height(5.0),
         );
         ui.horizontal(|ui| {
-            hint(ui, &format!("{count} 张贴图  ·  已用 {mb:.1} MiB"), p);
+            hint(
+                ui,
+                &format!("{} {count}  ·  {mb:.1} MiB", text().tex_count),
+                p,
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled(count > 0, Button::new("清空缓存")).clicked() {
+                if ui
+                    .add_enabled(count > 0, Button::new(text().clear))
+                    .clicked()
+                {
                     cache.clear();
-                    self.feedback = Some((
-                        false,
-                        "贴图缓存已清空。当前模型仍会使用已载入的贴图。".into(),
-                    ));
+                    self.feedback = Some((false, text().cleared.into()));
                 }
             });
         });
@@ -405,75 +413,81 @@ mod tests {
 
     #[test]
     fn cache_and_format_controls_are_reachable_at_normal_and_minimum_window_sizes() {
-        for (size, installed) in [(vec2(1280., 800.), true), (vec2(620., 420.), false)] {
-            let ctx = Context::default();
-            super::super::style::install(&ctx);
-            let palette = Palette::new(Default::default());
-            let cache = TextureCache::default();
-            cache.set_limit(128 * MIB);
-            cache
-                .load(
-                    include_bytes!("../../assets/model-quicklook.png"),
-                    "logo.png",
-                )
-                .unwrap();
-            let mut panel = SettingsPanel {
-                open: true,
-                state: shell::Settings {
-                    installed,
-                    thumbnails: installed,
-                    cache_mb: 128,
-                    preview_count: if installed { MODEL_EXTENSIONS.len() } else { 0 },
-                    formats: vec![installed; MODEL_EXTENSIONS.len()],
-                },
-                feedback: None,
-                refresh: None,
-            };
-            let mut frame = |events| {
-                ctx.run(
-                    RawInput {
-                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-                        events,
-                        ..Default::default()
+        for lang in Language::ALL {
+            lang.activate();
+            for (size, installed) in [(vec2(1280., 800.), true), (vec2(620., 420.), false)] {
+                let ctx = Context::default();
+                super::super::style::install(&ctx);
+                let palette = Palette::new(Default::default());
+                let cache = TextureCache::default();
+                cache.set_limit(128 * MIB);
+                cache
+                    .load(
+                        include_bytes!("../../assets/model-quicklook.png"),
+                        "logo.png",
+                    )
+                    .unwrap();
+                let mut panel = SettingsPanel {
+                    open: true,
+                    state: shell::Settings {
+                        language: shell::LanguageChoice::Manual(lang),
+                        installed,
+                        thumbnails: installed,
+                        cache_mb: 128,
+                        preview_count: if installed { MODEL_EXTENSIONS.len() } else { 0 },
+                        formats: vec![installed; MODEL_EXTENSIONS.len()],
                     },
-                    |ctx| panel.show(ctx, &palette, &cache),
-                )
-            };
-            for _ in 0..3 {
-                frame(vec![]);
-            }
-            let mut out = frame(vec![]);
-            for ext in MODEL_EXTENSIONS {
-                let name = super::super::format_label(ext);
-                assert!(visible(&out, &name).is_some(), "{name}");
-            }
-            assert!(visible(&out, "资源管理器预览图").is_some());
-            if size.y < 500. {
-                frame(vec![
-                    Event::PointerMoved((size * 0.5).to_pos2()),
-                    Event::MouseWheel {
-                        unit: MouseWheelUnit::Point,
-                        delta: vec2(0., -430.),
-                        modifiers: Modifiers::NONE,
-                    },
-                ]);
-                for _ in 0..8 {
-                    out = frame(vec![]);
+                    feedback: None,
+                    refresh: None,
+                };
+                let mut frame = |events| {
+                    ctx.run(
+                        RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                            events,
+                            ..Default::default()
+                        },
+                        |ctx| panel.show(ctx, &palette, &cache),
+                    )
+                };
+                for _ in 0..3 {
+                    frame(vec![]);
                 }
+                let mut out = frame(vec![]);
+                assert!(visible(&out, Language::current().name()).is_some());
+                for ext in MODEL_EXTENSIONS {
+                    let name = super::super::format_label(ext);
+                    assert!(visible(&out, &name).is_some(), "{name}");
+                }
+                assert!(visible(&out, text().previews).is_some());
+                if size.y < 500. {
+                    frame(vec![
+                        Event::PointerMoved((size * 0.5).to_pos2()),
+                        Event::MouseWheel {
+                            unit: MouseWheelUnit::Point,
+                            delta: vec2(0., -430.),
+                            modifiers: Modifiers::NONE,
+                        },
+                    ]);
+                    for _ in 0..8 {
+                        out = frame(vec![]);
+                    }
+                }
+                let pos = visible(&out, text().clear).expect("clear button clipped");
+                for pressed in [true, false] {
+                    frame(vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ]);
+                }
+                assert_eq!(cache.usage(), (0, 0));
             }
-            let pos = visible(&out, "清空缓存").expect("clear button clipped");
-            for pressed in [true, false] {
-                frame(vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ]);
-            }
-            assert_eq!(cache.usage(), (0, 0));
         }
+        Language::English.activate();
     }
 }

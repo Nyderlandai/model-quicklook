@@ -21,6 +21,10 @@ pub fn load(bytes: &[u8]) -> Result<Vec<Triangle>> {
 }
 
 fn from_model(model: model_preview::model::Model) -> Result<Vec<Triangle>> {
+    ensure!(
+        model.triangle_count() <= MAX_TRIANGLES,
+        "网格过大，已跳过缩略图"
+    );
     let mut pose = Pose::default();
     model.sample(None, 0.0, &mut pose);
     let mut triangles = Vec::with_capacity(model.triangle_count());
